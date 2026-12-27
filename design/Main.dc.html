@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mouse: Face Editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=DynaPuff:wght@700&display=swap">
+<style>
+body{margin:0}
+button,select,input{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+button:disabled{opacity:.45}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;margin:0;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--track)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:9px;background:var(--panel);border:2px solid var(--ink);box-shadow:0 2px 0 var(--track)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--track)}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:9px;background:var(--panel);border:2px solid var(--ink)}
+</style>
+</helmet>
+<div style="--bg: {{t.bg}}; --panel: {{t.panel}}; --ink: {{t.ink}}; --mute: {{t.mute}}; --line: {{t.line}}; --field: {{t.field}}; --track: {{t.track}}; --valance: {{t.valance}}; --tile: {{t.tile}}; --mat: {{t.mat}}; color-scheme: {{t.scheme}}; scrollbar-width: thin; scrollbar-color: var(--track) transparent; width: 100%; min-width: 1100px; height: 100vh; min-height: 700px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font-family: 'Atkinson Hyperlegible Next', 'Segoe UI', system-ui, sans-serif; font-size: 14px; line-height: 20px; overflow: hidden">
+
+<div style="height: 40px; flex: none; display: flex; align-items: center; background: var(--panel); position: relative">
+<sc-if value="{{isMac}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 8px; padding-left: 14px; position: absolute; left: 0">
+<button aria-label="Close" style="width: 13px; height: 13px; padding: 0; border-radius: 7px; border: 1px solid #C9453B; background: #F2655A"></button>
+<button aria-label="Minimise" style="width: 13px; height: 13px; padding: 0; border-radius: 7px; border: 1px solid #C8942A; background: #F0B73F"></button>
+<button aria-label="Full screen" style="width: 13px; height: 13px; padding: 0; border-radius: 7px; border: 1px solid #3E9A45; background: #57BD5E"></button>
+</div>
+<div style="flex: 1; text-align: center; font-weight: 600">Cardboard box</div>
+</sc-if>
+<sc-if value="{{isWin}}" hint-placeholder-val="{{ true }}">
+<div style="flex: 1; display: flex; align-items: center; gap: 9px; padding-left: 14px">
+<svg width="20" height="20" viewBox="0 0 100 100" aria-hidden="true"><path d="M17 46C5 30 12 9 30 8C48 7 57 25 50 43Z M7 66C7 45 25 32 47 33C67 34 83 42 94 53C98 57 97 63 92 64.500C91 83 70 95 44 95C20 95 7 83 7 66Z" fill="var(--ink)"></path><path d="M25 38C18 28 21 17 31 17C41 17 46 27 42 36Z" fill="#F2A59C"></path><g fill="var(--panel)"><circle cx="56" cy="47" r="5"></circle><rect x="40" y="62" width="9" height="18" rx="4.500"></rect><rect x="54" y="56" width="9" height="30" rx="4.500"></rect><rect x="68" y="62" width="9" height="18" rx="4.500"></rect></g></svg>
+<span style="font-family: DynaPuff, 'Arial Rounded MT Bold', sans-serif; font-weight: 700; font-size: 16px">Mouse</span>
+<span style="color: var(--mute)">Cardboard box</span>
+</div>
+<div style="display: flex; height: 40px">
+<button aria-label="Minimise" style="width: 46px; border: 0; background: transparent"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" aria-hidden="true"><path d="M1 6.500H11"></path></svg></button>
+<button aria-label="Maximise" style="width: 46px; border: 0; background: transparent"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1.500" y="1.500" width="9" height="9"></rect></svg></button>
+<button aria-label="Close" style="width: 46px; border: 0; background: transparent"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" aria-hidden="true"><path d="M1.500 1.500L10.500 10.500M10.500 1.500L1.500 10.500"></path></svg></button>
+</div>
+</sc-if>
+</div>
+
+<div style="height: 56px; flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line)">
+<button style="height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 12px 0 8px; border: 0; border-radius: 9px; background: transparent; font-weight: 600"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4L6 9L11 14"></path></svg>Projects</button>
+<div style="width: 1px; height: 24px; background: var(--line); margin: 0 6px"></div>
+<button onClick="{{undo}}" disabled="{{noUndo}}" title="{{k.undo}}" style="height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.500 3L3 6.500L6.500 10M3.500 6.500H11A4 4 0 0 1 11 14.500H7"></path></svg>Undo <span style="font-size: 12px; color: var(--mute)">{{k.undo}}</span></button>
+<button onClick="{{redo}}" disabled="{{noRedo}}" title="{{k.redo}}" style="height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.500 3L15 6.500L11.500 10M14.500 6.500H7A4 4 0 0 0 7 14.500H11"></path></svg>Redo <span style="font-size: 12px; color: var(--mute)">{{k.redo}}</span></button>
+<div style="width: 1px; height: 24px; background: var(--line); margin: 0 6px"></div>
+<button onClick="{{mirror}}" style="height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; white-space: nowrap"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linejoin="round" aria-hidden="true"><path d="M9 2V16" stroke-dasharray="2 2.500"></path><path d="M6 5L2 13H6Z" fill="currentColor"></path><path d="M12 5L16 13H12Z"></path></svg>Mirror left/right</button>
+<button onClick="{{reset}}" style="height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3V7H8M4.300 7A5.800 5.800 0 1 1 3.500 11"></path></svg>Reset</button>
+<div style="flex: 1"></div>
+<div style="display: flex; align-items: center; height: 36px; border-radius: 9px; background: var(--field)">
+<button onClick="{{zoomOut}}" aria-label="Zoom out" title="Zoom out" style="width: 36px; height: 36px; border: 0; background: transparent; border-radius: 9px"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 7H12"></path></svg></button>
+<button onClick="{{zoomFit}}" aria-label="Fit photo to window" title="Fit photo to window" style="min-width: 52px; height: 36px; border: 0; background: transparent; border-radius: 9px; font-variant-numeric: tabular-nums">{{zoomText}}</button>
+<button onClick="{{zoomIn}}" aria-label="Zoom in" title="Zoom in" style="width: 36px; height: 36px; border: 0; background: transparent; border-radius: 9px"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 7H12M7 2V12"></path></svg></button>
+</div>
+<button style="height: 36px; margin-left: 10px; display: flex; align-items: center; gap: 7px; padding: 0 10px 0 14px; border: 0; border-radius: 9px; background: var(--ink); color: var(--panel); font-weight: 600; white-space: nowrap">Next: add moods<svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L12 9L7 14"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<div style="width: 256px; flex: none; box-sizing: border-box; padding: 14px 16px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 700">Face Sets</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{sets}}" as="s" hint-placeholder-count="4">
+<button onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="padding: 6px 4px 7px; border-radius: 10px; border: 0; box-shadow: {{s.edge}}; background: var(--tile); color: #211D19; display: flex; flex-direction: column; align-items: center; gap: 3px">
+<svg width="92" height="78" viewBox="-130 -128 260 226" aria-hidden="true"><sc-for list="{{s.parts}}" as="g" hint-placeholder-count="7"><g transform="{{g.tf}}"><sc-for list="{{g.layers}}" as="l" hint-placeholder-count="3"><path d="{{l.d}}" fill="{{l.f}}" stroke="{{l.s}}" stroke-width="{{l.w}}" stroke-linecap="round" stroke-linejoin="round" opacity="{{l.o}}" transform="{{l.t}}"></path></sc-for></g></sc-for></svg>
+<span style="font-size: 13px; line-height: 16px; font-weight: {{s.weight}}">{{s.label}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; gap: 7px">
+<h2 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 700">{{g.label}}</h2>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{g.items}}" as="i" hint-placeholder-count="4">
+<button onClick="{{i.pick}}" aria-label="{{i.name}}" title="{{i.name}}" aria-pressed="{{i.on}}" style="position: relative; height: {{g.h}}; padding: 0; border-radius: 10px; border: 0; box-shadow: {{i.edge}}; background: var(--tile); color: #211D19; display: flex; align-items: center; justify-content: center">
+<svg width="44" height="{{g.sh}}" viewBox="{{g.vb}}" aria-hidden="true"><sc-for list="{{i.layers}}" as="l" hint-placeholder-count="3"><path d="{{l.d}}" fill="{{l.f}}" stroke="{{l.s}}" stroke-width="{{l.w}}" stroke-linecap="round" stroke-linejoin="round" opacity="{{l.o}}" transform="{{l.t}}"></path></sc-for></svg>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="flex: 1; min-height: 0; position: relative; overflow: hidden">
+<svg aria-hidden="true" width="100%" height="18" style="position: absolute; left: 0; top: 0; z-index: 1"><defs><pattern id="val" width="40" height="18" patternUnits="userSpaceOnUse"><path d="M0 0H40V4A20 13 0 0 1 0 4Z" fill="var(--valance)"></path></pattern></defs><rect width="100%" height="18" fill="url(#val)"></rect></svg>
+<svg ref="{{svgRef}}" onPointerMove="{{hover}}" onPointerLeave="{{leave}}" viewBox="{{vb}}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Photo of a cardboard box with a paper face" style="position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none">
+<defs>
+<linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C5CCBB"></stop><stop offset="1" stop-color="#93A08F"></stop></linearGradient>
+<linearGradient id="table" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9A983"></stop><stop offset="1" stop-color="#E3C9A5"></stop></linearGradient>
+<linearGradient id="front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9AE78"></stop><stop offset="1" stop-color="#C1925B"></stop></linearGradient>
+<linearGradient id="side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9A6D3E"></stop><stop offset="1" stop-color="#875C32"></stop></linearGradient>
+<linearGradient id="top" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#EBC795"></stop><stop offset="1" stop-color="#D3A66E"></stop></linearGradient>
+<filter id="soft" x="-30%" y="-60%" width="160%" height="240%"><feGaussianBlur stdDeviation="16"></feGaussianBlur></filter>
+<filter id="tight" x="-30%" y="-60%" width="160%" height="240%"><feGaussianBlur stdDeviation="5"></feGaussianBlur></filter>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".035 .8" numOctaves="2" seed="4"></feTurbulence><feColorMatrix values="0 0 0 0 .28  0 0 0 0 .16  0 0 0 0 .06  0 0 0 .9 -.36"></feColorMatrix></filter>
+<clipPath id="photo"><rect x="30" y="38" width="800" height="600" rx="3"></rect></clipPath>
+<clipPath id="boxclip"><path d="M180 200L560 232V548L180 478Z"></path></clipPath>
+</defs>
+<rect x="24" y="37" width="812" height="612" rx="6" fill="#211D19" opacity=".16"></rect>
+<rect x="22" y="30" width="816" height="616" rx="6" fill="var(--mat)"></rect>
+<g clip-path="url(#photo)" onPointerDown="{{clear}}">
+<g transform="translate(30 38)">
+<rect width="800" height="600" fill="url(#wall)"></rect>
+<path d="M-40 0H210L20 400H-240Z M250 0H400L210 400H60Z" fill="#F4EBCF" opacity=".2"></path>
+<rect y="396" width="800" height="204" fill="url(#table)"></rect>
+<rect y="396" width="800" height="204" filter="url(#grain)" opacity=".22"></rect>
+<rect y="396" width="800" height="3" fill="#8E7250" opacity=".5"></rect>
+<path d="M200 486L560 556L770 500L700 452L400 430Z" fill="#3A2412" opacity=".42" filter="url(#soft)"></path>
+<path d="M182 480L560 552L692 478L560 520Z" fill="#2A180A" opacity=".6" filter="url(#tight)"></path>
+<path d="M180 200L560 232L690 196L330 168Z" fill="url(#top)"></path>
+<path d="M255 184L625 214" stroke="#A87C49" stroke-width="2"></path>
+<path d="M238 187L605 220L645 208L275 180Z" fill="#F3DDB4" opacity=".75"></path>
+<path d="M560 232L690 196V474L560 548Z" fill="url(#side)"></path>
+<path d="M180 200L560 232V548L180 478Z" fill="url(#front)"></path>
+<g clip-path="url(#boxclip)"><rect x="170" y="190" width="400" height="370" filter="url(#grain)" opacity=".28"></rect><path d="M180 196L560 228V238L180 205Z" fill="#F6DCAF" opacity=".6"></path><path d="M180 478V452L560 520V548Z" fill="#7A4F25" opacity=".22"></path></g>
+<path d="M605 220V262L645 249V208Z" fill="#D9B982" opacity=".7"></path>
+<path d="M560 232V548" stroke="#EBC590" stroke-width="2.500" opacity=".75"></path>
+<g stroke="#5E3B1A" stroke-width="3.500" fill="none" opacity=".55" stroke-linejoin="round"><path d="M598 440V398M590 409L598 394L606 402M622 428V386M614 397L622 382L630 390M588 452L634 429"></path></g>
+</g>
+</g>
+<g transform="translate(30 38)">
+<sc-for list="{{parts}}" as="p" hint-placeholder-count="7">
+<g transform="{{p.tf}}" opacity="{{p.op}}" onPointerDown="{{p.down}}" style="cursor: grab"><sc-for list="{{p.layers}}" as="l" hint-placeholder-count="4"><path d="{{l.d}}" fill="{{l.f}}" stroke="{{l.s}}" stroke-width="{{l.w}}" stroke-linecap="round" stroke-linejoin="round" opacity="{{l.o}}" transform="{{l.t}}"></path></sc-for></g>
+</sc-for>
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+<path d="{{h.box}}" fill="none" stroke="#FFFDF8" stroke-width="4" stroke-linejoin="round" pointer-events="none"></path>
+<path d="{{h.box}}" fill="none" stroke="#211D19" stroke-width="1.800" stroke-linejoin="round" pointer-events="none"></path>
+<path d="{{h.stem}}" stroke="#FFFDF8" stroke-width="4" pointer-events="none"></path>
+<path d="{{h.stem}}" stroke="#211D19" stroke-width="1.800" pointer-events="none"></path>
+<sc-for list="{{h.corners}}" as="c" hint-placeholder-count="4"><rect x="-7" y="-7" width="14" height="14" rx="2" fill="#FFC93C" stroke="#211D19" stroke-width="2" transform="{{c.tf}}" onPointerDown="{{h.size}}" style="cursor: nwse-resize"></rect></sc-for>
+<g transform="{{h.turnTf}}" onPointerDown="{{h.turn}}" style="cursor: grab"><circle r="13" fill="#FFC93C" stroke="#211D19" stroke-width="2"></circle><path d="M5 -3.500A6 6 0 1 0 6 1.500M6 -6V-2.500H2.500" fill="none" stroke="#211D19" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></g>
+<g transform="{{h.tiltTf}}" onPointerDown="{{h.tilt}}" style="cursor: ns-resize"><path d="M-6 -13L6 -8V13L-6 8Z" fill="#FFC93C" stroke="#211D19" stroke-width="2" stroke-linejoin="round"></path></g>
+<g transform="{{h.leanTf}}" onPointerDown="{{h.lean}}" style="cursor: ew-resize"><path d="M-13 6L-8 -6H13L8 6Z" fill="#FFC93C" stroke="#211D19" stroke-width="2" stroke-linejoin="round"></path></g>
+<g transform="{{h.tagTf}}" opacity="{{h.tagOp}}" pointer-events="none"><rect x="0" y="-13" width="{{h.tagW}}" height="26" rx="6" fill="#211D19"></rect><text x="10" y="5" fill="#FFFDF8" font-size="14" font-weight="600">{{h.tag}}</text></g>
+</sc-if>
+</g>
+</svg>
+</div>
+
+<div style="height: 100px; flex: none; box-sizing: border-box; padding: 0 20px; display: flex; align-items: center; gap: 20px; background: var(--panel); border-top: 1px solid var(--line)">
+<button onClick="{{test}}" style="height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 20px 0 16px; border: 2px solid #211D19; border-radius: 14px; background: #FFC93C; color: #211D19; font-size: 16px; font-weight: 700; box-shadow: 0 3px 0 #211D19; outline: {{focusRing}}; outline-offset: 3px; white-space: nowrap">
+<sc-if value="{{playing}}" hint-placeholder-val="{{ false }}"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2"></rect></svg>Stop the voice</sc-if>
+<sc-if value="{{stopped}}" hint-placeholder-val="{{ true }}"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5.500 3.500L16 10L5.500 16.500Z"></path></svg>Test the voice</sc-if>
+</button>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<svg width="100%" height="42" viewBox="0 0 600 42" preserveAspectRatio="none" role="img" aria-label="First 3 seconds of the recording"><path d="{{wave}}" stroke="var(--track)" stroke-width="4.500" stroke-linecap="round"></path><path d="{{waveOn}}" stroke="var(--ink)" stroke-width="4.500" stroke-linecap="round"></path></svg>
+<div style="display: flex; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 18px; color: var(--mute); white-space: nowrap; font-variant-numeric: tabular-nums"><span>First 3 seconds of hello-box.wav</span><span>{{clock}}</span></div>
+</div>
+</div>
+</div>
+
+<div style="width: 288px; flex: none; box-sizing: border-box; padding: 16px; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px">
+<sc-if value="{{noSel}}" hint-placeholder-val="{{ true }}">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 700">Pick a part to change</h2>
+<p style="margin: -10px 0 0; color: var(--mute); text-wrap: pretty">Click it on the photo, or choose it here.</p>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<sc-for list="{{list}}" as="r" hint-placeholder-count="7">
+<button onClick="{{r.pick}}" style="height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--field); text-align: left; font-weight: 500">
+<svg width="34" height="34" viewBox="{{r.vb}}" aria-hidden="true" style="background: var(--tile); border-radius: 7px; padding: 2px; box-sizing: border-box"><sc-for list="{{r.layers}}" as="l" hint-placeholder-count="3"><path d="{{l.d}}" fill="{{l.f}}" stroke="{{l.s}}" stroke-width="{{l.w}}" stroke-linecap="round" stroke-linejoin="round" opacity="{{l.o}}" transform="{{l.t}}"></path></sc-for></svg>
+<span>{{r.label}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="part" style="color: var(--mute)">Selected part</label>
+<select id="part" value="{{selId}}" onChange="{{choose}}" style="height: 44px; padding: 0 10px; border: 1.500px solid var(--ink); border-radius: 10px; background: var(--panel); font-size: 16px; font-weight: 700">
+<sc-for list="{{list}}" as="r" hint-placeholder-count="7"><option value="{{r.id}}">{{r.label}}</option></sc-for>
+</select>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between"><span style="font-weight: 600">Colour</span><span style="color: var(--mute)">{{colourName}}</span></div>
+<div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{colours}}" as="c" hint-placeholder-count="6">
+<button onClick="{{c.pick}}" aria-label="{{c.name}}" title="{{c.name}}" aria-pressed="{{c.on}}" style="height: 36px; padding: 0; border-radius: 10px; border: 2px solid {{c.edge}}; background: {{c.hex}}; display: flex; align-items: center; justify-content: center; color: {{c.tick}}"><sc-if value="{{c.on}}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.500L6.500 12L13 4.500"></path></svg></sc-if></button>
+</sc-for>
+</div>
+<button style="height: 36px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; background: transparent"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L12 7M8 5L2.500 10.500V13.500H5.500L11 8M10 3.500L11.500 2A1.700 1.700 0 0 1 14 4.500L12.500 6Z"></path></svg>Pick from photo</button>
+</div>
+<sc-for list="{{sliders}}" as="s" hint-placeholder-count="6">
+<label style="display: flex; flex-direction: column; gap: 2px"><span style="display: flex; justify-content: space-between"><span style="font-weight: 600">{{s.label}}</span><span style="color: var(--mute); font-variant-numeric: tabular-nums">{{s.text}}</span></span>
+<input type="range" min="{{s.min}}" max="{{s.max}}" value="{{s.val}}" onPointerDown="{{s.grab}}" onChange="{{s.set}}"></label>
+</sc-for>
+</sc-if>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"platform":{"editor":"enum","options":["windows","mac"],"default":"windows"},"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"selected":{"editor":"enum","options":["none","eyeL","eyeR","earL","earR","browL","browR","lips"],"default":"none"},"showFocus":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":900}}'>
+const INK = '#211D19', CREAM = '#FFF9EC', MAW = '#4B1A1C', PINK = '#F2A59C';
+const COL = {
+  paper: { eye: '#2B2622', lid: '#B9532F', ear: '#B9532F', lips: '#C8402F', brow: '#2B2622' },
+  clay: { eye: '#2F6468', lid: '#E8A48F', ear: '#E8A48F', lips: '#D4625A', brow: '#7C4A36' },
+  ink: { eye: INK, lid: CREAM, ear: INK, lips: INK, brow: INK },
+  toon: { eye: '#2E7D5B', lid: '#F0A93B', ear: '#F0A93B', lips: '#E0443C', brow: INK }
+};
+const NAMES = { paper: 'Paper Cutout', clay: 'Soft Clay', ink: 'Ink Doodle', toon: 'Big Cartoon' };
+const STYLES = ['paper', 'clay', 'ink', 'toon'];
+const HALF = { eye: [50, 56], ear: [60, 68], lips: [76, 46], brow: [54, 18] };
+const VB = { eye: '-60 -66 120 132', ear: '-74 -80 148 150', lips: '-84 -62 168 124', brow: '-62 -34 124 68' };
+const SEG = { paper: 15, clay: 44, ink: 30, toon: 44 };
+const JIT = { paper: .035, clay: 0, ink: .03, toon: 0 };
+const rnd = i => { const s = Math.sin(i * 78.233 + 4.1) * 43758.5; return s - Math.floor(s) - .5; };
+const path = p => p.length ? 'M' + p.map(a => a[0].toFixed(1) + ' ' + a[1].toFixed(1)).join('L') + 'Z' : '';
+const oval = (w, h, n, j = 0, x = 0, y = 0) => Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2 - 1.3, r = 1 + j * 2 * rnd(i + w); return [x + w * r * Math.cos(a), y + h * r * Math.sin(a)]; });
+const cut = (pts, y0, keepTop) => { // keep the part of a shape above (or below) a level line
+  const inside = p => keepTop ? p[1] <= y0 : p[1] >= y0, out = [];
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; if (inside(p)) out.push(p); if (inside(p) !== inside(q)) { const k = (y0 - p[1]) / (q[1] - p[1]); out.push([p[0] + k * (q[0] - p[0]), y0]); } });
+  return out;
+};
+const L = (d, f, o = 1, s = 'none', w = 0, t = '') => ({ d: typeof d === 'string' ? d : path(d), f, o, s, w, t });
+const shade = (d, k) => L(d, '#2A1608', .42 * Math.min(1, k * 1.4), 'none', 0, `translate(${(5 * k).toFixed(1)} ${(13 * k).toFixed(1)})`);
+
+function eye(st, c, lid, look, sh) {
+  const n = SEG[st], j = JIT[st], big = st === 'toon';
+  const o = oval(big ? 47 : 44, big ? 54 : 46, n, j), out = [];
+  const [lx, ly] = look, line = st === 'ink' || big, sw = big ? 7 : 5;
+  if (sh > 0) out.push(shade(o, sh));
+  out.push(L(o, st === 'clay' ? '#FFF4E6' : CREAM));
+  if (st === 'clay') out.push(L(cut(o, 22, false), '#E9D3BE', .8));
+  const r = big ? 25 : st === 'ink' ? 15 : 24;
+  out.push(L(oval(r, r * 1.06, st === 'paper' ? 12 : 30, j, lx * 1.25, ly + 3), c));
+  if (st !== 'ink') out.push(L(oval(r * .56, r * .6, st === 'paper' ? 9 : 24, 0, lx * 1.4, ly + 3), '#17130F'));
+  out.push(L(st === 'paper' ? `M${lx + 4} ${ly - 13}L${lx + 17} ${ly - 9}L${lx + 8} ${ly + 1}Z` : oval(r * .27, r * .27, 16, 0, lx + 8, ly - 7), CREAM));
+  const y = (big ? -54 : -46) + (big ? 108 : 92) * lid;
+  if (lid > .02) { const p = cut(o, y, true); out.push(L(p, COL[st].lid)); if (st === 'paper' && lid < .9) out.push(L(cut(cut(o, y, false), y + 5, true), '#2A1608', .22)); }
+  if (line) { if (lid > .02 && lid < .96) { const p = cut(o, y, true).filter(q => Math.abs(q[1] - y) < .1).map(q => q[0]); if (p.length > 1) out.push(L(`M${Math.min(...p)} ${y}H${Math.max(...p)}`, 'none', 1, INK, sw)); } out.push(L(o, 'none', 1, INK, sw)); }
+  if (lid > .95) out.push(L(st === 'paper' ? 'M-31 10L-12 21L12 21L31 10' : 'M-31 10Q0 32 31 10', 'none', 1, INK, 6));
+  if (st === 'clay') out.push(L('M-28 -28Q-16 -39 0 -40', 'none', .55, '#FFFFFF', 5));
+  return out;
+}
+function ear(st, c, sh) {
+  const n = SEG[st] + (st === 'paper' ? 1 : 0), w = { paper: 57, clay: 59, ink: 54, toon: 57 }[st];
+  const egg = (k, dy, m) => oval(w * k, 67 * k, m, JIT[st]).map(([x, y]) => [x * (1 - .38 * Math.max(0, y / 67)) + (st === 'toon' ? -y * .1 : 0), y + dy]);
+  const o = cut(egg(1, 0, n), 55, true), i = cut(egg(.64, 9, st === 'paper' ? 12 : n), 48, true), out = [];
+  if (sh > 0) out.push(shade(o, sh));
+  if (st === 'ink') return out.concat([L(o, CREAM, 1, INK, 5), L('M-16 -20Q-22 10 -8 34M0 -26Q-6 8 4 36M15 -18Q12 8 14 26', 'none', 1, INK, 3.500)]);
+  out.push(L(o, c, 1, st === 'toon' ? INK : 'none', st === 'toon' ? 7 : 0));
+  if (st === 'paper') out.push(L(i, '#2A1608', .25, 'none', 0, 'translate(-2 -4)'));
+  if (st === 'clay') out.push(L(egg(.68, 5, 40), '#2A1608', .14));
+  out.push(L(st === 'clay' ? egg(.6, 9, 40) : i, PINK));
+  if (st === 'clay') out.push(L('M-34 -28Q-26 -54 -6 -62', 'none', .5, '#FFFFFF', 6));
+  return out;
+}
+function brow(st, c, sh) {
+  const d = { paper: 'M-50 9L-44 -8L-14 -16L20 -14L50 0L46 12L16 2L-16 1Z', clay: 'M-38 4Q0 -14 38 4', ink: 'M-46 8Q-10 -16 46 2M-40 13Q-6 -8 36 6', toon: 'M-52 10Q-30 -20 10 -17Q44 -12 53 6Q20 -2 -10 6Q-34 14 -52 10Z' }[st];
+  const s = st === 'clay' ? [1, c, 20] : st === 'ink' ? [1, c, 5] : [1, 'none', 0], f = s[2] ? 'none' : c, out = [];
+  if (sh > 0) { const q = shade(d, sh); if (s[2]) { q.f = 'none'; q.s = '#2A1608'; q.w = s[2]; } out.push(q); }
+  out.push(L(d, f, ...s));
+  if (st === 'clay') out.push(L('M-32 -2Q-8 -11 12 -9', 'none', .35, '#FFFFFF', 4));
+  return out;
+}
+// width, top, bottom, smile, roundness | opening: width, top, bottom | teeth, tongue level
+const MOUTH = {
+  rest: [62, 13, 15, 13, .75, 46, 1.500, 1.500, 0, 0], M: [54, 13, 14, 2, .75, 40, 1.200, 1.200, 0, 0],
+  S: [64, 20, 21, 7, .65, 49, 8, 8, 9, 0], E: [70, 21, 32, 12, .62, 55, 10, 21, 3, 15],
+  AA: [64, 29, 46, 9, .55, 49, 18, 34, -5, 17], O: [42, 34, 37, 0, .5, 26, 20, 23, 0, 0],
+  OO: [30, 24, 26, 0, .5, 13, 10, 11, 0, 0], F: [58, 19, 19, 5, .65, 44, 8, 6, 7, 0], L: [58, 27, 36, 8, .55, 43, 16, 24, -6, -1]
+};
+function lips(st, c, key, sh) {
+  const [w, ht, hb, sm, r, iw, it, ib, teeth, tongue] = MOUTH[key], out = [], n = st === 'paper' ? 7 : 22;
+  const shape = (a, t, b, m) => { const top = [], bot = []; for (let i = 0; i <= n; i++) { const u = -Math.cos(i / n * Math.PI), y = Math.pow(Math.max(0, 1 - u * u), r), jt = 1 + JIT[st] * 1.500 * rnd(i + a), lift = -m * u * u; top.push([a * u, -t * y * jt + lift]); if (i && i < n) bot.unshift([a * u, b * y * jt + lift]); } return top.concat(bot); };
+  const o = shape(w, ht, hb, sm), i = shape(iw, it, ib, sm * .72), shut = it < 3;
+  const bare = st === 'ink', toon = st === 'toon', main = bare ? i : o;
+  if (sh > 0 && !(bare && shut)) out.push(shade(main, sh));
+  if (!bare) out.push(L(o, c, 1, toon ? INK : 'none', toon ? 6 : 0));
+  if (shut) { const m = sm * .72; out.push(L(st === 'paper' ? `M${-iw} ${-m}L${-iw * .5} ${m * .1}L0 ${m * .35}L${iw * .5} ${m * .1}L${iw} ${-m}` : `M${-iw} ${-m}Q0 ${m * 1.300} ${iw} ${-m}`, 'none', 1, bare ? c : MAW, bare ? 6 : 4.500)); }
+  else {
+    out.push(L(i, bare ? c : MAW, 1, bare || toon ? INK : 'none', bare ? 5 : toon ? 4 : 0));
+    if (tongue) { const g = oval(key === 'L' ? iw * .42 : iw * .7, 40, 18, 0, 0, tongue + 40).concat(); const keep = cut(i, tongue + 3, false); if (key === 'L') out.push(L(oval(iw * .4, 16, 16, 0, 0, 5), '#E2756F')); else out.push(L(keep, '#E2756F')); }
+    if (teeth) out.push(L(key === 'S' ? i : cut(i, teeth, true), CREAM));
+    if (key === 'S') out.push(L(`M${-iw * .82} -2Q0 5 ${iw * .82} -2`, 'none', .75, MAW, 2.500));
+    if (key === 'F' && !bare) out.push(L(cut(o, 8, false), c));
+  }
+  if (st === 'clay') out.push(L(`M${-w * .5} ${-ht * .62 - sm * .25}Q${-w * .25} ${-ht * .95} ${-w * .08} ${-ht * .86}`, 'none', .5, '#FFFFFF', 4));
+  return out;
+}
+const draw = (kind, st, c, o = {}) => kind === 'eye' ? eye(st, c, o.lid ?? (st === 'ink' ? 0 : .15), o.look || [0, 0], o.sh || 0) : kind === 'ear' ? ear(st, c, o.sh || 0) : kind === 'brow' ? brow(st, c, o.sh || 0) : lips(st, c, o.mouth || 'E', o.sh || 0);
+
+const P = (id, kind, label, x, y, s, rot, tilt, flip) => ({ id, kind, label, x, y, s, rot, tilt, lean: 0, flip, style: 'paper', color: COL.paper[kind], shadow: 45, blend: 8 });
+const START = [
+  P('earL', 'ear', 'Left ear', 236, 146, 106, -16, 3, false), P('earR', 'ear', 'Right ear', 508, 169, 106, 14, 3, true),
+  P('browL', 'brow', 'Left eyebrow', 276, 236, 88, -7, 6, false), P('browR', 'brow', 'Right eyebrow', 454, 252, 88, 6, 6, true),
+  P('eyeL', 'eye', 'Left eye', 286, 314, 106, 0, 7, false), P('eyeR', 'eye', 'Right eye', 444, 333, 106, 0, 7, false),
+  P('lips', 'lips', 'Lips', 366, 438, 112, 0, 9, false)
+];
+const PALETTE = [['Terracotta', '#B9532F'], ['Brick red', '#C8402F'], ['Charcoal', '#2B2622'], ['Teal', '#2F6468'], ['Leaf green', '#2E7D5B'], ['Mustard', '#F0A93B']];
+const SPEECH = [[0, 'rest'], [.18, 'E'], [.36, 'L'], [.52, 'O'], [.78, 'OO'], [.9, 'M'], [1.02, 'AA'], [1.3, 'E'], [1.42, 'M'], [1.55, 'S'], [1.7, 'F'], [1.84, 'E'], [2.02, 'M'], [2.12, 'O'], [2.38, 'AA'], [2.56, 'S'], [2.75, 'rest']];
+const mouthAt = t => SPEECH.reduce((m, [a, k]) => t >= a ? k : m, 'rest');
+const BARS = Array.from({ length: 75 }, (_, i) => { const t = i / 25, m = mouthAt(t); return ({ rest: 2, M: 4, S: 9, F: 8, L: 12, OO: 14, E: 22, O: 27, AA: 34 })[m] * (.7 + .6 * Math.abs(rnd(i)) * 1.4); });
+const wavePath = n => BARS.slice(0, n).map((b, i) => `M${(i * 8 + 4)} ${(21 - Math.min(36, b) / 2).toFixed(1)}v${Math.min(36, b).toFixed(1)}`).join('');
+const matrix = p => {
+  const r = p.rot * Math.PI / 180, k = Math.tan(p.tilt * Math.PI / 180), l = Math.tan(p.lean * Math.PI / 180), C = Math.cos(r), S = Math.sin(r), q = p.squash || 0;
+  const sx = p.s / 100 * .96 * (1 + q), sy = p.s / 100 * (1 - q);
+  return [(C - S * k) * sx, (S + C * k) * sx, (C * l - S * (k * l + 1)) * sy, (S * l + C * (k * l + 1)) * sy, p.x, p.y];
+};
+const at = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+class Component extends DCLogic {
+  state = { parts: START, past: [], next: [], sel: undefined, zoom: 1, mouse: null, lid: null, time: 1.12, playing: false, drag: null };
+  svgRef = el => { this.svg = el; };
+  componentDidMount() {
+    this.mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.blinker = setInterval(() => { if (!this.mq.matches && !this.state.drag) this.blink(); }, 3800);
+  }
+  componentWillUnmount() { clearInterval(this.blinker); cancelAnimationFrame(this.raf); }
+  blink() { [.55, 1, 1, .5, null].forEach((v, i) => setTimeout(() => this.setState({ lid: v }), i * 42)); }
+  sel() { const s = this.state.sel === undefined ? (this.props.selected ?? 'none') : this.state.sel; return this.state.parts.find(p => p.id === s) || null; }
+  point(e) { const q = this.svg.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(this.svg.getScreenCTM().inverse()); return [r.x - 30, r.y - 38]; }
+  save() { const parts = this.state.parts; this.setState(s => ({ past: s.past.concat([parts]).slice(-40), next: [] })); }
+  put(ids, fn) { this.setState(s => ({ parts: s.parts.map(p => ids.includes(p.id) ? { ...p, ...fn(p) } : p) })); }
+  start(e, p, mode) {
+    e.stopPropagation(); e.preventDefault();
+    const a = this.point(e); this.save(); this.setState({ sel: p.id, drag: mode });
+    const d0 = Math.hypot(a[0] - p.x, a[1] - p.y) || 1, an = Math.atan2(a[1] - p.y, a[0] - p.x);
+    const move = ev => {
+      const b = this.point(ev), dx = b[0] - a[0], dy = b[1] - a[1];
+      this.put([p.id], () => mode === 'move' ? { x: clamp(p.x + dx, 0, 800), y: clamp(p.y + dy, 0, 600) }
+        : mode === 'size' ? { s: Math.round(clamp(p.s * Math.hypot(b[0] - p.x, b[1] - p.y) / d0, 30, 220)) }
+        : mode === 'turn' ? { rot: ((Math.round(p.rot + (Math.atan2(b[1] - p.y, b[0] - p.x) - an) * 180 / Math.PI) + 540) % 360) - 180 }
+        : mode === 'tilt' ? { tilt: Math.round(clamp(p.tilt + dy * .4, -45, 45)) } : { lean: Math.round(clamp(p.lean + dx * .4, -45, 45)) });
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); this.setState({ drag: null }); if (mode === 'move') this.drop(p.id); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  }
+  drop(id) { // quick squash and spring back, 220 ms
+    if (this.mq.matches) return;
+    const t0 = performance.now(), step = t => { const k = Math.min(1, (t - t0) / 220); this.put([id], () => ({ squash: k < 1 ? .16 * Math.cos(k * 7.5) * (1 - k) : 0 })); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  play() {
+    if (this.state.playing) { cancelAnimationFrame(this.raf); this.setState({ playing: false, time: 0 }); return; }
+    const t0 = performance.now(); this.setState({ playing: true, time: 0 });
+    const step = t => { const s = (t - t0) / 1000; if (s >= 3) { this.setState({ playing: false, time: 0 }); return; } this.setState({ time: s }); this.raf = requestAnimationFrame(step); };
+    this.raf = requestAnimationFrame(step);
+  }
+  apply(kinds, st) { this.save(); this.setState(s => ({ parts: s.parts.map(p => kinds.includes(p.kind) ? { ...p, style: st, color: COL[st][p.kind] } : p) })); }
+  renderVals() {
+    const S = this.state, dark = (this.props.theme ?? 'light') === 'dark', mac = (this.props.platform ?? 'windows') === 'mac', sel = this.sel();
+    const mouth = mouthAt(S.time);
+    const lookOf = p => { if (!S.mouse || S.playing) return [2, 0]; const dx = S.mouse[0] - p.x, dy = S.mouse[1] - p.y, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 90); return [dx / d * 13 * k, dy / d * 13 * k]; };
+    const parts = S.parts.map(p => { const m = matrix(p); return {
+      ...p, tf: `matrix(${m.map(v => v.toFixed(4)).join(' ')})` + (p.flip ? ' scale(-1 1)' : ''), op: 1 - p.blend / 100 * .55, down: e => this.start(e, p, 'move'),
+      layers: draw(p.kind, p.style, p.color, { sh: p.shadow / 100, look: p.kind === 'eye' ? lookOf(p) : 0, lid: S.lid ?? undefined, mouth }) }; });
+    let h = { corners: [] };
+    if (sel) {
+      const m = matrix(sel), [a, b] = HALF[sel.kind], q = [[-a, -b], [a, -b], [a, b], [-a, b]].map(c => at(m, ...c));
+      const top = at(m, 0, -b), up = [top[0] - sel.x, top[1] - sel.y], ul = Math.hypot(...up), far = [top[0] + up[0] / ul * 34, top[1] + up[1] / ul * 34], tr = c => `translate(${c[0].toFixed(1)} ${c[1].toFixed(1)})`;
+      const text = { move: sel.label, size: `Size ${sel.s}%`, turn: `Turn ${sel.rot}°`, tilt: `Tilt ${sel.tilt}°`, lean: `Lean ${sel.lean}°` }[S.drag] || sel.label;
+      const right = at(m, a, 0), w = text.length * 7.6 + 20;
+      h = { box: path(q), stem: `M${top}L${far}`, corners: q.map(c => ({ tf: tr(c) + ` rotate(${sel.rot})` })), turnTf: tr(far), tiltTf: tr(right), leanTf: tr(at(m, 0, b)), tag: text, tagOp: S.drag && S.drag !== 'move' ? 1 : 0, tagW: w, tagTf: tr([far[0] + 20, far[1] - 2]),
+        size: e => this.start(e, sel, 'size'), turn: e => this.start(e, sel, 'turn'), tilt: e => this.start(e, sel, 'tilt'), lean: e => this.start(e, sel, 'lean') };
+    }
+    const edge = on => on ? `0 0 0 2px var(--panel), 0 0 0 4px ${dark ? '#FFC93C' : INK}` : 'none';
+    this.thumbs = this.thumbs || Object.fromEntries(STYLES.map(st => [st, Object.fromEntries(['eye', 'ear', 'lips', 'brow'].map(k => [k, draw(k, st, COL[st][k], { sh: st === 'ink' ? 0 : .3 })]))]));
+    const TH = this.thumbs, styleOf = k => S.parts.find(p => p.kind === k).style;
+    const sets = STYLES.map(st => { const on = S.parts.every(p => p.style === st); return { label: NAMES[st], on, edge: edge(on), weight: on ? 700 : 500, pick: () => this.apply(['eye', 'ear', 'lips', 'brow'], st), parts: [
+      ['ear', 'translate(-84 -60) rotate(-20) scale(.72)'], ['ear', 'translate(84 -60) rotate(20) scale(-.72 .72)'], ['brow', 'translate(-44 -72) scale(.62)'], ['brow', 'translate(44 -72) scale(-.62 .62)'], ['eye', 'translate(-44 -14) scale(.8)'], ['eye', 'translate(44 -14) scale(.8)'], ['lips', 'translate(0 60) scale(.86)']].map(([k, tf]) => ({ tf, layers: TH[st][k] })) }; });
+    const groups = [['Eyes', 'eye', 52, 40], ['Ears', 'ear', 62, 50], ['Lips', 'lips', 44, 32], ['Eyebrows', 'brow', 36, 24]].map(([label, k, ht, sh]) => ({ label, h: ht + 'px', sh, vb: VB[k], items: STYLES.map(st => { const on = styleOf(k) === st; return { name: `${NAMES[st]} ${label.toLowerCase()}`, on, edge: edge(on), layers: TH[st][k], pick: () => this.apply([k], st) }; }) }));
+    const row = (label, key, min, max, unit) => ({ label, min, max, val: sel ? sel[key] : 0, text: sel ? sel[key] + unit : '', grab: () => this.save(), set: e => { const v = Number(e.target.value); this.put([sel.id], () => ({ [key]: v })); } });
+    const wipe = () => this.setState({ sel: 'none' });
+    const jump = (from, to) => () => this.setState(s => { const a = s[from]; if (!a.length) return null; const keep = a[a.length - 1]; return { parts: keep, [from]: a.slice(0, -1), [to]: s[to].concat([s.parts]) }; });
+    const zoom = d => () => this.setState(s => ({ zoom: d ? clamp(Math.round((s.zoom + d) * 4) / 4, .5, 3) : 1 }));
+    const vw = 860 / S.zoom, vh = 676 / S.zoom, cx = S.zoom > 1 && sel ? sel.x + 30 : 430, cy = S.zoom > 1 && sel ? sel.y + 38 : 338;
+    const cName = sel && PALETTE.find(c => c[1] === sel.color);
+    return {
+      t: dark ? { bg: '#1B1815', panel: '#272320', ink: '#F7F0E1', mute: '#B9AE9E', line: '#3E3832', field: '#342F2A', track: '#665C51', valance: '#3A332C', tile: '#DCCFB8', mat: '#DCCFB8', scheme: 'dark' } : { bg: '#F1EADB', panel: '#FDFAF3', ink: '#211D19', mute: '#675E53', line: '#DFD6C5', field: '#F3ECDF', track: '#CBBFAB', valance: '#E2D8C4', tile: '#F3ECDF', mat: '#FFFDF8', scheme: 'light' },
+      isMac: mac, isWin: !mac, k: mac ? { undo: '⌘Z', redo: '⇧⌘Z' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Y' },
+      focusRing: this.props.showFocus ? '3px solid var(--ink)' : 'none',
+      svgRef: this.svgRef, parts, h, hasSel: !!sel, noSel: !sel, selId: sel ? sel.id : '', sets, groups,
+      list: S.parts.slice().sort((a, b) => ['eye', 'ear', 'lips', 'brow'].indexOf(a.kind) - ['eye', 'ear', 'lips', 'brow'].indexOf(b.kind)).map(p => ({ id: p.id, label: p.label, vb: VB[p.kind], layers: draw(p.kind, p.style, p.color), pick: () => this.setState({ sel: p.id }) })),
+      choose: e => this.setState({ sel: e.target.value }), clear: wipe,
+      hover: e => { if (!this.state.drag && !(this.mq && this.mq.matches) && this.svg) this.setState({ mouse: this.point(e) }); }, leave: () => this.setState({ mouse: null }),
+      colours: PALETTE.map(([name, hex]) => { const on = !!sel && sel.color === hex; return { name, hex, on, edge: on ? 'var(--ink)' : 'var(--line)', tick: name === 'Mustard' ? INK : '#FFFFFF', pick: () => { this.save(); this.put([sel.id], () => ({ color: hex })); } }; }),
+      colourName: cName ? cName[0] : 'From the set',
+      sliders: [row('Size', 's', 30, 220, '%'), row('Turn', 'rot', -180, 180, '°'), row('Tilt up or down', 'tilt', -45, 45, '°'), row('Lean left or right', 'lean', -45, 45, '°'), row('Shadow', 'shadow', 0, 100, '%'), row('Blend with photo', 'blend', 0, 100, '%')],
+      undo: jump('past', 'next'), redo: jump('next', 'past'), noUndo: !S.past.length, noRedo: !S.next.length,
+      reset: () => { this.save(); this.setState({ parts: START, zoom: 1 }); },
+      mirror: () => { this.save(); if (sel && sel.id !== 'lips') { const other = sel.id.slice(0, -1) + (sel.id.endsWith('L') ? 'R' : 'L'); this.put([other], () => ({ s: sel.s, rot: -sel.rot, tilt: sel.tilt, lean: -sel.lean, style: sel.style, color: sel.color, shadow: sel.shadow, blend: sel.blend })); } else this.setState(s => ({ parts: s.parts.map(p => { const o = s.parts.find(q => q.id === p.id.slice(0, -1) + (p.id.endsWith('L') ? 'R' : 'L')); return o && p.id !== 'lips' ? { ...o, id: p.id, label: p.label, flip: p.flip, x: p.x, y: p.y, rot: -o.rot, lean: -o.lean } : { ...p, rot: -p.rot, lean: -p.lean }; }) })); },
+      zoomIn: zoom(.25), zoomOut: zoom(-.25), zoomFit: zoom(0), zoomText: Math.round(S.zoom * 100) + '%',
+      vb: `${cx - vw / 2} ${cy - vh / 2} ${vw} ${vh}`,
+      test: () => this.play(), playing: S.playing, stopped: !S.playing, wave: wavePath(75), waveOn: wavePath(Math.round(S.time * 25)), clock: `0:0${Math.floor(S.time)}.${Math.floor(S.time * 10 % 10)} of 0:03`
+    };
+  }
+}
+</script>
+</body>
+</html>

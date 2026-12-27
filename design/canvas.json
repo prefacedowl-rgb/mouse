@@ -1,0 +1,76 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-27T21:55:00Z"
+ },
+ "title": "Mouse",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Face Editor, Windows: finished face",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "Logo.dc.html": {
+   "x": -1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Logo and app icons"
+  },
+  "EditorEyeSelected.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Face Editor, Windows: left eye selected",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "EditorMac.dc.html": {
+   "x": -1520,
+   "y": 1020,
+   "w": 1440,
+   "h": 900,
+   "title": "Face Editor, Mac: keyboard focus on Test the voice",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "EditorMacDark.dc.html": {
+   "x": 0,
+   "y": 1020,
+   "w": 1440,
+   "h": 900,
+   "title": "Face Editor, Mac: dark theme, lips selected",
+   "is_interactive": true,
+   "expand": "fill"
+  },
+  "EditorSmallest.dc.html": {
+   "x": 1520,
+   "y": 1020,
+   "w": 1100,
+   "h": 700,
+   "title": "Face Editor, Windows: smallest window, dark",
+   "is_interactive": true,
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Logo.dc.html",
+  "EditorEyeSelected.dc.html",
+  "EditorMac.dc.html",
+  "EditorMacDark.dc.html",
+  "EditorSmallest.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

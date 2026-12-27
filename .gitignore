@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+# Large downloads: see THIRD_PARTY_LICENSES.md for source and checksum
+/bin/macos/*
+/bin/windows/*
+/assets/models/*.onnx
+# Made on this computer
+/out/

@@ -1,0 +1,73 @@
+"""Everything needed to draw one talking object."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from mouse.audio.loudness import Loudness
+from mouse.lipsync.timeline import MouthTimeline
+
+
+@dataclass(frozen=True)
+class Part:
+    kind: str  # eye, ear, brow or lips
+    side: str  # L, R, or empty
+    x: float  # centre, as a fraction of the photo's width
+    y: float  # centre, as a fraction of the photo's height
+    size: float  # 1.0 is the design's 100% on a photo whose shorter side is 600
+    turn: float = 0  # degrees
+    tilt: float = 0
+    lean: float = 0
+    flip: bool = False
+    colour: str | None = None  # None uses the face set's own colour
+    shadow: float = 0.45
+    blend: float = 0.08
+
+
+@dataclass(frozen=True, eq=False)
+class Project:
+    rgb: np.ndarray  # the photo, with edge colours cleaned
+    mask: np.ndarray  # 255 where the object is solid
+    parts: tuple[Part, ...]
+    mouth: MouthTimeline
+    loudness: Loudness
+    face_set: str = "paper"
+    bounce: float = 0.5  # the head bounce slider, 0 to 1
+    seed: int = 1
+
+    @property
+    def seconds(self) -> float:
+        return self.mouth.length / self.mouth.rate
+
+
+# The design's face, straightened to look at the viewer:
+# kind, side, x, y, size, turn, flip. Distances are in design units from the centre.
+_FACE = (
+    ("ear", "L", -136, -138, 1.06, -15, False), ("ear", "R", 136, -138, 1.06, 15, True),
+    ("brow", "L", -89, -55, 0.88, -6, False), ("brow", "R", 89, -55, 0.88, 6, True),
+    ("eye", "L", -79, 26, 1.06, 0, False), ("eye", "R", 79, 26, 1.06, 0, False),
+    ("lips", "", 0, 140, 1.12, 0, False),
+)  # fmt: skip
+_FACE_WIDTH, _FACE_HEIGHT = 392, 420
+
+
+def default_face(mask: np.ndarray, centre: tuple[float, float] | None = None, size: float = 1.0) -> tuple[Part, ...]:
+    """A face in the middle of the object, or at `centre` (fractions of the photo)."""
+    height, width = mask.shape
+    left, top, right, bottom = object_box(mask)
+    cx, cy = centre or ((left + right) / 2 / width, (top + bottom) / 2 / height)
+    unit = min((right - left) / _FACE_WIDTH, (bottom - top) / _FACE_HEIGHT) * 0.75 * size
+    scale = unit * 600 / min(width, height)
+    return tuple(
+        Part(kind, side, cx + x * unit / width, cy + y * unit / height, part_size * scale, turn, flip=flip)
+        for kind, side, x, y, part_size, turn, flip in _FACE
+    )
+
+
+def object_box(mask: np.ndarray) -> tuple[int, int, int, int]:
+    """Left, top, right, bottom of everything that is not fully see-through."""
+    rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+    if len(rows) == 0:
+        raise ValueError("the mask is empty")
+    return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+

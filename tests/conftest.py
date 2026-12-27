@@ -1,0 +1,67 @@
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile
+
+from mouse.audio.loudness import Loudness
+from mouse.core.paths import program
+from mouse.core.project import Project, default_face
+from mouse.lipsync.timeline import MouthTimeline
+
+RATE = 16000
+SPEAKING = [(1.0, 1.4), (3.0, 3.4), (5.0, 5.4)]  # seconds; near the start, middle and end
+LENGTH = 6.21  # not a whole number of frames
+
+
+@pytest.fixture(autouse=True)
+def own_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOUSE_CACHE", str(tmp_path / "cache"))
+
+
+@pytest.fixture
+def project():
+    """An orange square whose ears reach past it, opening its mouth during SPEAKING."""
+    mask = np.zeros((500, 600), np.uint8)
+    mask[100:400, 150:450] = 255
+    rgb = np.zeros((500, 600, 3), np.uint8)
+    rgb[:] = (230, 140, 40)
+    cues = [(0.0, "X")] + [cue for a, b in SPEAKING for cue in ((a, "D"), (b, "X"))]
+    levels = np.zeros(int(LENGTH * 100), np.float32)
+    for a, b in SPEAKING:
+        levels[int(a * 100) : int(b * 100)] = 1
+    mouth = MouthTimeline.from_cues(cues, int(LENGTH * RATE), RATE)
+    return Project(rgb, mask, default_face(mask, size=2.2), mouth, Loudness(levels), bounce=1.0)
+
+
+@pytest.fixture
+def beeps(tmp_path) -> Path:
+    """Sound that is loud exactly while the project's mouth is open."""
+    time = np.arange(int(LENGTH * RATE)) / RATE
+    on = sum((time >= a) & (time < b) for a, b in SPEAKING)
+    path = tmp_path / "beeps.wav"
+    soundfile.write(path, 0.5 * np.sin(2 * np.pi * 440 * time) * on, RATE)
+    return path
+
+
+def probe(path: Path) -> dict:
+    out = subprocess.run([program("ffprobe"), "-v", "error", "-show_streams", "-show_format", "-of", "json", path],
+                         capture_output=True, check=True).stdout  # fmt: skip
+    streams = {s["codec_type"]: s for s in json.loads(out)["streams"]}
+    return streams
+
+
+def decode(path: Path, width: int, height: int) -> np.ndarray:
+    # FFmpeg's own VP9 decoder ignores alpha, so WebM must use libvpx.
+    decoder = ["-c:v", "libvpx-vp9"] if path.suffix == ".webm" else []
+    out = subprocess.run([program("ffmpeg"), "-v", "error", *decoder, "-i", path, "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+                         capture_output=True, check=True).stdout  # fmt: skip
+    return np.frombuffer(out, np.uint8).reshape(-1, height, width, 4)
+
+
+def decode_sound(path: Path) -> np.ndarray:
+    out = subprocess.run([program("ffmpeg"), "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(RATE), "-"],
+                         capture_output=True, check=True).stdout  # fmt: skip
+    return np.frombuffer(out, np.float32)

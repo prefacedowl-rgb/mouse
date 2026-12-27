@@ -1,0 +1,36 @@
+"""Where Mouse keeps things. Works from source and inside a packaged app."""
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from mouse.core.errors import MouseError
+
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+FACE_SETS = ROOT / "assets" / "face_sets"
+MODELS = ROOT / "assets" / "models"
+
+
+def program(name: str) -> Path:
+    """Find a bundled program. FFmpeg may also come from the computer during development."""
+    windows = sys.platform == "win32"
+    bundled = ROOT / "bin" / ("windows" if windows else "macos") / (name + (".exe" if windows else ""))
+    if bundled.is_file():
+        return bundled
+    found = shutil.which(name) if name in {"ffmpeg", "ffprobe"} else None
+    if found:
+        return Path(found)
+    raise MouseError(f"A part of Mouse is missing ({bundled.name}). Install Mouse again.")
+
+
+def cache_folder(kind: str) -> Path:
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Mouse" / "Cache"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches" / "Mouse"
+    else:
+        base = Path.home() / ".cache" / "mouse"
+    folder = Path(os.environ.get("MOUSE_CACHE", base)) / kind
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder

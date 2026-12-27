@@ -1,0 +1,11 @@
+# Checked 2026-12-28: each has Python 3.11 wheels for Windows x64 and Apple Silicon.
+numpy==2.4.6
+scipy==1.17.1
+soundfile==0.14.0
+Pillow==13.0.0
+# 4.14 rather than 5.1, whose Mac wheels need macOS 15.
+opencv-python-headless==4.14.0.94
+skia-python==144.1
+# Needs macOS 14 or newer.
+PySide6==6.12.1
+onnxruntime==1.32.0
