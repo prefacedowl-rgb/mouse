@@ -15,7 +15,9 @@ from pathlib import Path
 import cv2
 
 from mouse.audio.convert import convert_for_analysis
+from mouse.animation.moods import MOODS, MoodSpan
 from mouse.audio.loudness import measure_loudness
+from mouse.audio.pitch import measure_pitch
 from mouse.core.errors import Cancelled, MouseError
 from mouse.core.paths import FACE_SETS
 from mouse.core.photo import load_photo
@@ -27,6 +29,7 @@ from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.render.renderer import SHAPE_RATIOS, Framing, Renderer
 
+SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "ears": "ear wiggle", "bounce": "head bounce"}
 QUALITIES = {"720p": 720, "1080p": 1080, "4k": 2160}
 
 
@@ -38,6 +41,17 @@ def _pair(text: str) -> tuple[float, float]:
     return x, y
 
 
+def _moods(text: str, seconds: float) -> tuple[MoodSpan, ...]:
+    """Read “0:happy,4.5:sad”. Each mood lasts until the next one."""
+    try:
+        starts = sorted((float(start), name.strip().lower()) for start, name in (item.split(":") for item in text.split(",")))
+    except ValueError:
+        raise MouseError("Write moods as start:mood, like --moods 0:happy,4.5:sad") from None
+    starts = [item for item in starts if item[0] < seconds]
+    ends = [start for start, _ in starts[1:]] + [seconds]
+    return tuple(MoodSpan(start, end, name) for (start, name), end in zip(starts, ends))
+
+
 def _arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mouse", description="Make any object talk.")
     parser.add_argument("--photo", type=Path, required=True)
@@ -47,7 +61,10 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--face", default="paper", choices=sorted(p.name for p in FACE_SETS.iterdir() if p.is_dir()))
     parser.add_argument("--face-at", type=_pair, help="middle of the face, as fractions of the photo, like 0.5,0.4")
     parser.add_argument("--face-size", type=float, default=1.0)
-    parser.add_argument("--bounce", type=int, default=50, help="head bounce, 0 to 100")
+    parser.add_argument("--moods", help=f"start:mood pairs, like 0:happy,4.5:sad. Moods: {', '.join(MOODS)}")
+    for name, label in SLIDERS.items():
+        parser.add_argument(f"--{name}", type=int, default=50, help=f"{label}, 0 to 100")
+    parser.add_argument("--seed", type=int, default=1, help="another number gives other blinks and glances")
     parser.add_argument("--shape", default="fit", choices=list(SHAPE_RATIOS))
     parser.add_argument("--zoom", type=float, default=1.0, help="size of the object in the frame")
     parser.add_argument("--move", type=_pair, default=(0.0, 0.0), help="move the object, as fractions of the frame")
@@ -66,8 +83,11 @@ def run(options: argparse.Namespace) -> None:
     for target in options.out:
         if target.suffix.lower() not in {".png", *(f.suffix for f in FORMATS.values())}:
             raise MouseError(f"“{target.name}” must end in .mov, .webm, .mp4 or .png.")
-    if not 0 <= options.bounce <= 100 or options.face_size <= 0 or options.zoom <= 0:
-        raise MouseError("Bounce must be 0 to 100, and sizes must be more than 0.")
+    sliders = {name: getattr(options, name) for name in SLIDERS}
+    if any(not 0 <= value <= 100 for value in sliders.values()) or options.face_size <= 0 or options.zoom <= 0:
+        raise MouseError("Blink, brows, ears and bounce must be 0 to 100, and sizes must be more than 0.")
+    if options.seed < 0:
+        raise MouseError("The seed must be 0 or more.")
     photo = load_photo(options.photo)
     if photo.is_small:
         print("Note: this photo is small, so the video may look soft.")
@@ -77,11 +97,14 @@ def run(options: argparse.Namespace) -> None:
         wav = Path(folder) / "voice.wav"
         convert_for_analysis(options.audio, wav)
         loudness = measure_loudness(wav)
+        pitch = measure_pitch(wav)
         if loudness.is_silent:
             print("Note: this recording is silent, so the mouth will stay still.")
         mouth = find_mouth_shapes(wav, options.language, lambda part: _show("Finding mouth shapes", part))
     parts = default_face(mask, options.face_at, options.face_size)
-    project = Project(rgb, mask, parts, mouth, loudness, options.face, options.bounce / 100)
+    moods = _moods(options.moods, mouth.length / mouth.rate) if options.moods else ()
+    project = Project(rgb, mask, parts, mouth, loudness, pitch, moods, options.face, sliders["blink"] / 100,
+                      sliders["brows"] / 100, sliders["ears"] / 100, sliders["bounce"] / 100, options.seed)  # fmt: skip
     renderer = Renderer(project, QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
     for target in options.out:
         _save(options, renderer, target)

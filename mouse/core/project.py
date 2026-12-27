@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from mouse.animation.moods import MoodSpan
 from mouse.audio.loudness import Loudness
+from mouse.audio.pitch import Pitch
 from mouse.lipsync.timeline import MouthTimeline
 
 
@@ -31,9 +33,15 @@ class Project:
     parts: tuple[Part, ...]
     mouth: MouthTimeline
     loudness: Loudness
+    pitch: Pitch
+    moods: tuple[MoodSpan, ...] = ()
     face_set: str = "paper"
-    bounce: float = 0.5  # the head bounce slider, 0 to 1
-    seed: int = 1
+    # Sliders, 0 (none) to 1
+    blinking: float = 0.5
+    brow_movement: float = 0.5
+    ear_wiggle: float = 0.5
+    bounce: float = 0.5
+    seed: int = 1  # decides the random blinks and glances
 
     @property
     def seconds(self) -> float:

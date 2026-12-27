@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,8 +15,14 @@ _TOKEN = re.compile(r"[MLHVQCZ]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?")
 _COUNTS = {"M": 2, "L": 2, "H": 1, "V": 1, "Q": 4, "C": 6, "Z": 0}
 
 
-def parse_path(text: str) -> skia.Path:
-    """Read the drawing commands M L H V Q C Z (capital letters only)."""
+BEND_WIDTH = 64  # half the width of an ordinary mouth
+
+
+def parse_path(text: str, bend: float = 0) -> skia.Path:
+    """Read the drawing commands M L H V Q C Z (capital letters only).
+
+    `bend` lifts the sides and leaves the middle, which turns up mouth corners.
+    """
     tokens = _TOKEN.findall(text)
     if re.sub(r"[\s,]", "", text) != "".join(tokens):
         raise ValueError(f"unsupported drawing commands in {text[:40]!r}")
@@ -40,11 +46,13 @@ def parse_path(text: str) -> skia.Path:
             y = n[0]
         else:
             x, y = n[-2:]
+        n = [v - bend * (n[k - 1] / BEND_WIDTH) ** 2 if k % 2 else v for k, v in enumerate(n)] if command in "MLQC" else n
+        lifted = y - bend * (x / BEND_WIDTH) ** 2
         if command == "M":
-            path.moveTo(x, y)
+            path.moveTo(x, lifted)
             command = "L"  # more pairs after a move are lines
         elif command in "LHV":
-            path.lineTo(x, y)
+            path.lineTo(x, lifted)
         elif command == "Q":
             path.quadTo(*n)
         else:
@@ -54,6 +62,7 @@ def parse_path(text: str) -> skia.Path:
 
 @dataclass(frozen=True)
 class Layer:
+    text: str
     path: skia.Path
     fill: str | None
     stroke: str | None
@@ -66,6 +75,7 @@ class Layer:
 
 @dataclass(frozen=True)
 class Shadow:
+    text: str
     path: skia.Path
     stroke_width: float  # 0 means filled
 
@@ -74,6 +84,13 @@ class Shadow:
 class Drawing:
     layers: tuple[Layer, ...]
     shadow: Shadow | None
+
+    def bent(self, bend: float) -> "Drawing":
+        if not bend:
+            return self
+        layers = tuple(replace(layer, path=parse_path(layer.text, bend)) for layer in self.layers)
+        shadow = self.shadow and replace(self.shadow, path=parse_path(self.shadow.text, bend))
+        return Drawing(layers, shadow)
 
     def bounds(self) -> skia.Rect:
         """Everything this drawing can cover, without its shadow."""
@@ -109,12 +126,12 @@ class FaceSet:
 
 
 def _layer(data: dict) -> Layer:
-    return Layer(parse_path(data["d"]), data["fill"], data["stroke"], data["width"], data["opacity"],
+    return Layer(data["d"], parse_path(data["d"]), data["fill"], data["stroke"], data["width"], data["opacity"],
                  tuple(data.get("move", (0, 0))), tuple(data.get("gaze", (0, 0))), data.get("over_lid", False))  # fmt: skip
 
 
 def _drawing(data: dict) -> Drawing:
-    shadow = data["shadow"] and Shadow(parse_path(data["shadow"]["d"]), data["shadow"]["stroke_width"])
+    shadow = data["shadow"] and Shadow(data["shadow"]["d"], parse_path(data["shadow"]["d"]), data["shadow"]["stroke_width"])
     return Drawing(tuple(_layer(layer) for layer in data["layers"]), shadow)
 
 

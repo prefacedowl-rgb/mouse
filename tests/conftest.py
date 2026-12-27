@@ -7,6 +7,7 @@ import pytest
 import soundfile
 
 from mouse.audio.loudness import Loudness
+from mouse.audio.pitch import Pitch
 from mouse.core.paths import program
 from mouse.core.project import Project, default_face
 from mouse.lipsync.timeline import MouthTimeline
@@ -33,7 +34,8 @@ def project():
     for a, b in SPEAKING:
         levels[int(a * 100) : int(b * 100)] = 1
     mouth = MouthTimeline.from_cues(cues, int(LENGTH * RATE), RATE)
-    return Project(rgb, mask, default_face(mask, size=2.2), mouth, Loudness(levels), bounce=1.0)
+    return Project(rgb, mask, default_face(mask, size=2.2), mouth, Loudness(levels), Pitch(6 * levels),
+                   blinking=1.0, brow_movement=1.0, ear_wiggle=1.0, bounce=1.0)  # fmt: skip
 
 
 @pytest.fixture

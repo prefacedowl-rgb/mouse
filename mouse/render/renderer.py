@@ -10,7 +10,8 @@ import cv2
 import numpy as np
 import skia
 
-from mouse.animation.bounce import Pose, extreme_poses, pose_at
+from mouse.animation.moods import mood_range
+from mouse.animation.motion import EAR_TURN, SQUASH, Look, Motion, Pose, extreme_brows, extreme_poses
 from mouse.core.paths import FACE_SETS
 from mouse.core.project import Part, Project, object_box
 from mouse.lipsync.timeline import SHAPES
@@ -19,6 +20,8 @@ from mouse.render.face_set import Drawing, FaceSet, Layer, load_face_set
 SHADOW_COLOUR = "#2A1608"
 MARGIN = 0.02  # clear space around the object and its movement
 SHAPE_RATIOS = {"fit": None, "9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9)}
+EAR_ROOT = 50  # ears turn around their base, this far below their middle
+CORNER_STEPS = 4  # mouth corners move in quarter units, so bent mouths can be reused
 _SMOOTH = skia.SamplingOptions(skia.FilterMode.kLinear)
 
 
@@ -50,6 +53,49 @@ def part_matrix(part: Part, width: int, height: int) -> skia.Matrix:
     )  # fmt: skip
 
 
+def _brow_move(lift: float, angle: float) -> skia.Matrix:
+    return skia.Matrix.Translate(0, -lift).preConcat(skia.Matrix.RotateDeg(angle))
+
+
+def _ear_move(turn: float) -> skia.Matrix:
+    return skia.Matrix.RotateDeg(turn, skia.Point(0, EAR_ROOT))
+
+
+def _lips_move(squash: float) -> skia.Matrix:
+    return skia.Matrix.Scale(1 - 0.6 * squash, 1 + squash)
+
+
+def _part_move(kind: str, look: Look) -> skia.Matrix:
+    """How a part moves in its own space. Mirrored parts mirror their movement too."""
+    if kind == "brow":
+        return _brow_move(look.brow_lift, look.brow_angle)
+    if kind == "ear":
+        return _ear_move(look.ear_turn)
+    if kind == "lips":
+        return _lips_move(look.squash)
+    return skia.Matrix()
+
+
+def _reach(project: Project, face: FaceSet, part: Part) -> skia.Rect:
+    """Everywhere a part can go, in its own space."""
+    if part.kind == "lips":
+        drawings = [face.drawing("lips", s).bent(bend) for s in SHAPES for bend in mood_range("corner")]
+        moves = [_lips_move(squash) for squash in (-SQUASH, SQUASH)]
+    else:
+        drawings = [face.drawing(part.kind, "X")]
+        moves = [skia.Matrix()]
+        if part.kind == "brow":
+            moves = [_brow_move(*pair) for pair in extreme_brows(project.brow_movement)]
+        elif part.kind == "ear":
+            most = EAR_TURN * project.ear_wiggle
+            moves = [_ear_move(turn) for turn in (-most, -most / 2, 0, most / 2, most)]
+    reach = skia.Rect.MakeEmpty()
+    for drawing in drawings:
+        for move in moves:
+            reach.join(move.mapRect(drawing.bounds()))
+    return reach
+
+
 def _pose_matrix(pose: Pose, box: tuple[int, int, int, int]) -> skia.Matrix:
     left, top, right, bottom = box
     matrix = skia.Matrix.Translate(0, -pose.lift * (bottom - top))
@@ -62,9 +108,7 @@ def movement_box(project: Project, face: FaceSet) -> skia.Rect:
     box = object_box(project.mask)
     still = skia.Rect.MakeLTRB(*box)
     for part in project.parts:
-        matrix = part_matrix(part, width, height)
-        for shape in SHAPES if part.kind == "lips" else "X":
-            still.join(matrix.mapRect(face.drawing(part.kind, shape).bounds()))
+        still.join(part_matrix(part, width, height).mapRect(_reach(project, face, part)))
     moving = skia.Rect.MakeEmpty()
     for pose in extreme_poses(project.bounce):
         moving.join(_pose_matrix(pose, box).mapRect(still))
@@ -89,6 +133,8 @@ class Renderer:
         self.area = movement_box(project, self.face)
         self.width, self.height = frame_size(self.area, framing.shape, quality)
         self.scale = min(self.width / self.area.width(), self.height / self.area.height()) * framing.zoom
+        self.motion = Motion(project)
+        self._bent_lips: dict[tuple[str, int], Drawing] = {}
         self._to_frame = skia.Matrix.Translate(self.width * (0.5 + framing.shift_x), self.height * (0.5 + framing.shift_y))
         self._to_frame.preScale(self.scale, self.scale).preTranslate(-self.area.centerX(), -self.area.centerY())
         self._box = object_box(project.mask)
@@ -109,26 +155,36 @@ class Renderer:
         image = skia.Image.fromarray(pixels, skia.ColorType.kRGBA_8888_ColorType, skia.AlphaType.kPremul_AlphaType)
         return image, ((right - left) / size[0], (bottom - top) / size[1])
 
+    def _drawing(self, kind: str, look: Look) -> Drawing:
+        if kind != "lips":
+            return self.face.drawing(kind, look.shape)
+        key = look.shape, round(look.corner * CORNER_STEPS)
+        if key not in self._bent_lips:
+            self._bent_lips[key] = self.face.drawing(kind, look.shape).bent(key[1] / CORNER_STEPS)
+        return self._bent_lips[key]
+
     def draw(self, seconds: float) -> skia.Surface:
         project = self.project
-        pose = pose_at(project.loudness, project.bounce, seconds)
-        shape = project.mouth.shape_at(seconds)
+        look = self.motion.at(seconds)
         height, width = project.mask.shape
         canvas = self._surface.getCanvas()
         canvas.clear(skia.ColorTRANSPARENT)
         canvas.save()
         canvas.concat(self._to_frame)
-        canvas.concat(_pose_matrix(pose, self._box))
+        canvas.concat(_pose_matrix(look.pose, self._box))
         canvas.save()
         canvas.translate(self._box[0], self._box[1])
         canvas.scale(*self._object_scale)
         canvas.drawImage(self._object, -1, -1, _SMOOTH)
         canvas.restore()
-        placed = [(p, part_matrix(p, width, height), self.face.drawing(p.kind, shape)) for p in project.parts]
+        placed = [
+            (p, part_matrix(p, width, height).preConcat(_part_move(p.kind, look)), self._drawing(p.kind, look))
+            for p in project.parts
+        ]
         for part, matrix, drawing in placed:
             self._draw_shadow(canvas, part, matrix, drawing)
         for part, matrix, drawing in placed:
-            self._draw_part(canvas, part, matrix, drawing)
+            self._draw_part(canvas, part, matrix, drawing, look)
         canvas.restore()
         return self._surface
 
@@ -166,7 +222,7 @@ class Renderer:
         canvas.drawPath(drawing.shadow.path, paint)
         canvas.restore()
 
-    def _draw_part(self, canvas: skia.Canvas, part: Part, matrix: skia.Matrix, drawing: Drawing) -> None:
+    def _draw_part(self, canvas: skia.Canvas, part: Part, matrix: skia.Matrix, drawing: Drawing, look: Look) -> None:
         tint = part.colour or self.face.tints[part.kind]
         # "Blend with photo" lets the object show through. Where a part reaches past
         # the object there is nothing to show, so a second pass keeps it solid there.
@@ -178,20 +234,24 @@ class Renderer:
             canvas.concat(matrix)
             for layer in drawing.layers:
                 if not layer.over_lid:
-                    _draw_layer(canvas, layer, tint)
+                    _draw_layer(canvas, layer, tint, look.gaze)
             if part.kind == "eye":
-                self._draw_lid(canvas, self.face.lid.open, tint)
+                self._draw_lid(canvas, look, 1 if part.side == "L" else -1, tint)
             for layer in drawing.layers:
                 if layer.over_lid:
                     _draw_layer(canvas, layer, tint)
             canvas.restore()
 
-    def _draw_lid(self, canvas: skia.Canvas, closed: float, tint: str) -> None:
+    def _draw_lid(self, canvas: skia.Canvas, look: Look, inner: int, tint: str) -> None:
+        """`inner` is 1 if the nose is to the right of this eye, or -1."""
         lid = self.face.lid
+        resting = min(0.9, max(0.0, lid.open + look.lid))
+        closed = resting + (1 - resting) * look.blink
         if closed > 0.02:
             level = lid.top + lid.height * closed
             canvas.save()
             canvas.clipPath(lid.outline, skia.ClipOp.kIntersect, True)
+            canvas.rotate(look.lid_slant * inner * (1 - look.blink), 0, level)
             canvas.drawRect(skia.Rect.MakeLTRB(-200, -200, 200, level), skia.Paint(AntiAlias=True, Color=_colour(lid.colour)))
             if lid.crease and closed < 0.9:
                 shade = skia.Paint(AntiAlias=True, Color=_colour(SHADOW_COLOUR, 0.22))
@@ -213,9 +273,9 @@ def _as_stroke(paint: skia.Paint, width: float) -> None:
         paint.setStrokeJoin(skia.Paint.kRound_Join)
 
 
-def _draw_layer(canvas: skia.Canvas, layer: Layer, tint: str) -> None:
+def _draw_layer(canvas: skia.Canvas, layer: Layer, tint: str, gaze: tuple[float, float] = (0, 0)) -> None:
     canvas.save()
-    canvas.translate(*layer.move)
+    canvas.translate(layer.move[0] + layer.gaze[0] * gaze[0], layer.move[1] + layer.gaze[1] * gaze[1])
     for colour, width in ((layer.fill, 0), (layer.stroke, layer.width)):
         if colour:
             paint = skia.Paint(AntiAlias=True, Color=_colour(tint if colour == "tint" else colour, layer.opacity))

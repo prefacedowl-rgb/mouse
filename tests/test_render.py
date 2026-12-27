@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from mouse.animation.moods import MOODS, MoodSpan
 from mouse.core.errors import MouseError
 from mouse.core.paths import FACE_SETS
 from mouse.render.face_set import load_face_set, parse_path
@@ -20,6 +21,8 @@ def test_same_inputs_same_pixels(project):
 
 @pytest.mark.parametrize("shape", SHAPE_RATIOS)
 def test_nothing_is_cut_off(project, shape):
+    moods = tuple(MoodSpan(i * 0.88, (i + 1) * 0.88, mood) for i, mood in enumerate(MOODS))
+    project = replace(project, moods=moods)
     renderer = Renderer(project, 360, Framing(shape))
     assert renderer.width % 2 == renderer.height % 2 == 0 and min(renderer.width, renderer.height) == 360
     for moment in MOMENTS:

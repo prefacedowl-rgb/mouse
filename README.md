@@ -8,8 +8,8 @@ A desktop app for Windows and Mac that makes any object talk.
 |---|---|
 | Cut out the object (BiRefNet lite) | Done |
 | Transparent video from the command line, with lip sync (includes M1) | Done |
-| M2: blinks, glances, eyebrows, ears, moods | In progress |
-| M3: long recordings (splitting, one-hour tests) | Not started |
+| M2: blinks, glances, eyebrows, ears, moods | Done |
+| M3: long recordings (splitting, one-hour tests) | In progress |
 | App window, Cut Out screen, Face Editor, timeline, export screens | Not started |
 
 ## Set up (Mac)
@@ -28,6 +28,10 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
   background, and `.png` saves one picture (`--at 2.5` picks the time).
 - For recordings not in English, add `--language hi` (or any other code).
 - Place the face with `--face-at 0.5,0.46` and `--face-size 1.3`.
+- Add moods with `--moods 0:happy,4.5:sad`: each lasts until the next one.
+  Moods: neutral, happy, sad, angry, surprised, calm, excited.
+- `--blink`, `--brows`, `--ears` and `--bounce` go from 0 (none) to 100.
+- `--seed 2` gives different random blinks and glances.
 - See every option with `.venv/bin/python -m mouse.cli --help`.
 
 Some video players show transparency as black. That is normal.
