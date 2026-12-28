@@ -13,7 +13,6 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 from mouse.audio.convert import convert_for_analysis
@@ -23,21 +22,20 @@ from mouse.audio.pitch import measure_pitch
 from mouse.core.document import Content
 from mouse.core.errors import Cancelled, MouseError
 from mouse.core.photo import load_photo
-from mouse.core.project import Project, default_face
+from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Project, default_face
 from mouse.core.project_file import open_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
 from mouse.cutout.service import cut_out
-from mouse.export.exporter import SPARE_BYTES, estimate_size, export_video, frame_count, free_space
+from mouse.export.exporter import DiskFull, check_space, estimate_size, export_video, frame_count, free_space, save_picture, show_size
 from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.render.face_set import face_set_names
-from mouse.render.renderer import SHAPE_RATIOS, Framing, Renderer
+from mouse.render.renderer import Renderer
 
 SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "ears": "ear wiggle", "bounce": "head bounce"}
 SLIDER_FIELDS = {"blink": "blinking", "brows": "brow_movement", "ears": "ear_wiggle", "bounce": "bounce"}
-QUALITIES = {"720p": 720, "1080p": 1080, "4k": 2160}
 
 
 def _pair(text: str) -> tuple[float, float]:
@@ -160,11 +158,7 @@ def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, conten
 
 def _save(options: argparse.Namespace, renderer: Renderer, target: Path) -> None:
     if target.suffix.lower() == ".png":
-        picture = cv2.cvtColor(renderer.straight(options.at), cv2.COLOR_RGBA2BGRA)
-        try:
-            target.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
-        except OSError:
-            raise MouseError(f"“{target}” could not be saved. Choose another folder.") from None
+        save_picture(renderer, options.at, target)
         print(f"Saved {target}")
         return
     kind = next(f for f in FORMATS.values() if f.suffix == target.suffix.lower())
@@ -175,14 +169,16 @@ def _save(options: argparse.Namespace, renderer: Renderer, target: Path) -> None
         key = suggest_key_colour(renderer.straight(0))
     expected, free = estimate_size(renderer, kind.key, key), free_space(target.parent)
     colour = "" if kind.transparent else f", {key} background"
-    print(f"{kind.label}{colour}: {renderer.width}x{renderer.height}, about {expected / 1e6:.0f} MB, {free / 1e9:.1f} GB free")
-    if expected + SPARE_BYTES > free:
-        raise MouseError("There is not enough disk space. Free some space, or choose WebM or the green screen, which are smaller.")
+    print(f"{kind.label}{colour}: {renderer.width}x{renderer.height}, about {show_size(expected)}, {show_size(free)} free")
+    try:
+        check_space(expected, target.parent)
+    except DiskFull as error:
+        raise MouseError(f"{error} Free some space, or choose WebM or the green screen, which are smaller.") from None
     started = time.monotonic()
-    encoder = export_video(renderer, options.audio, target, kind.key, key,
-                           lambda done, total: _show(f"Making {target.name}", done / total))  # fmt: skip
+    made = export_video(renderer, options.audio, target, kind.key, key,
+                        lambda done, total: _show(f"Making {target.name}", done / total))  # fmt: skip
     seconds = time.monotonic() - started
-    print(f"Saved {target} ({target.stat().st_size / 1e6:.1f} MB, {frame_count(renderer)} frames, {seconds:.0f}s, {encoder})")
+    print(f"Saved {made.path} ({made.path.stat().st_size / 1e6:.1f} MB, {frame_count(renderer)} frames, {seconds:.0f}s, {made.encoder})")
     if kind.transparent:
         print("Some video players show transparency as black. That is normal.")
 

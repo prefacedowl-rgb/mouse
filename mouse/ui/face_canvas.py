@@ -7,14 +7,15 @@ from functools import lru_cache
 import numpy as np
 import skia
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 
 from mouse.animation.motion import STILL, Motion
 from mouse.core.face_editor import FaceEditor, Guide
 from mouse.core.placing import full_matrix
 from mouse.render.face_set import find_face_set
-from mouse.render.renderer import ObjectPicture, Scene, Touch, screen_canvas
+from mouse.render.renderer import ObjectPicture, Scene, Touch
 from mouse.ui import theme
+from mouse.ui.skia_layer import SkiaLayer
 from mouse.ui.theme import CREAM, INK, MUSTARD
 from mouse.ui.widgets import checkerboard, draw_mat
 from mouse.ui.zoom_canvas import ZoomCanvas
@@ -41,7 +42,7 @@ class FaceCanvas(ZoomCanvas):
         self.motion: Motion | None = None  # while the voice is being tested
         self.seconds = 0.0
         self._scene: Scene | None = None
-        self._pixels: np.ndarray | None = None
+        self._layer = SkiaLayer()
         self._tool: str | int | None = None  # move, size, turn, choose, or the number of a corner
         self._press = self._at = QPointF()
         self._moved = self._picking = False
@@ -92,21 +93,13 @@ class FaceCanvas(ZoomCanvas):
             self._draw_picker(painter)
 
     def _draw_face(self, painter: QPainter, box: QRectF) -> None:
-        ratio = self.devicePixelRatioF()
-        size = round(self.width() * ratio), round(self.height() * ratio)
-        if self._pixels is None or self._pixels.shape[:2] != size[::-1]:
-            self._pixels = np.zeros((size[1], size[0], 4), np.uint8)
-            self._surface = screen_canvas(self._pixels)
-            self._image = QImage(self._pixels.data, *size, size[0] * 4, QImage.Format.Format_ARGB32_Premultiplied)
-            self._image.setDevicePixelRatio(ratio)
+        canvas, ratio = self._layer.begin(self)
         scale = box.width() / self.photo_size[0]
         to_canvas = skia.Matrix.Scale(ratio, ratio).preTranslate(box.left(), box.top()).preScale(scale, scale)
         self._scene.parts, self._scene.face_set = self.editor.parts, self.face_set
-        canvas = self._surface.getCanvas()
-        canvas.clear(skia.ColorTRANSPARENT)
         look = self.motion.at(self.seconds) if self.motion else replace(STILL, blink=self._blink)
         self._scene.draw(canvas, to_canvas, scale * ratio, look, {} if self.motion else self._touches())
-        painter.drawImage(QPointF(0, 0), self._image)
+        self._layer.paint(painter)
 
     def _touches(self) -> dict[int, Touch]:
         """Eyes follow the mouse, and a dropped part springs."""

@@ -145,6 +145,8 @@ def test_the_whole_way_from_photo_to_saved_and_back(window, files, tmp_path, mon
     window.face.next_button.click()
     assert window.stack.currentWidget() is window.moods
     window.moods.next_button.click()
+    assert window.stack.currentWidget() is window.export
+    window.save(then=window.close_project)
     until(lambda: window.stack.currentWidget() is window.home)
     saved = target.with_name(target.name + ".mouse")
     assert saved.is_file() and window.document is None and not any(data_folder("unsaved").iterdir())

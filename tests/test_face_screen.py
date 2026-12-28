@@ -228,7 +228,7 @@ def test_the_live_picture_is_the_exported_picture(face, window):
     area = movement_box(project)
     renderer = Renderer(project, round(min(area.width(), area.height()) * scale))
     exported = renderer.premultiplied(0.5)
-    live = canvas._pixels[..., [2, 1, 0, 3]]
+    live = canvas._layer.pixels[..., [2, 1, 0, 3]]
     corner = canvas.stage_point(QPointF(area.left(), area.top())) * canvas.devicePixelRatioF()
     x, y = round(corner.x()), round(corner.y())
     left, top = max(0, -x), max(0, -y)

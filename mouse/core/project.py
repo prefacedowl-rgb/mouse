@@ -31,6 +31,20 @@ class Part:
     corners: tuple[tuple[float, float], ...] = ()
 
 
+SHAPE_RATIOS = {"fit": None, "9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9)}
+QUALITIES = {"720p": 720, "1080p": 1080, "4k": 2160}  # pixels on the frame's shorter side
+
+
+@dataclass(frozen=True)
+class Framing:
+    """Where the object sits in the video frame."""
+
+    shape: str = "fit"
+    zoom: float = 1.0  # 1 fills the frame as far as nothing is cut off
+    shift_x: float = 0.0  # fractions of the frame
+    shift_y: float = 0.0
+
+
 @dataclass(frozen=True, eq=False)
 class Project:
     rgb: np.ndarray  # the photo, with edge colours cleaned

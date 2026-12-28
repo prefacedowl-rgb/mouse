@@ -180,15 +180,15 @@ class Choice(QAbstractButton):
 
 
 class Choices(QWidget):
-    """A row of Choice buttons where exactly one is on."""
+    """A row (or, stacked, a column) of Choice buttons where exactly one is on."""
 
     picked = Signal(str)
 
-    def __init__(self, options: dict[str, Choice], name: str):
+    def __init__(self, options: dict[str, Choice], name: str, stacked: bool = False):
         super().__init__()
         self.setAccessibleName(name)
         self._options = options
-        row = QHBoxLayout(self)
+        row = QVBoxLayout(self) if stacked else QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         group = QButtonGroup(self)
@@ -204,6 +204,9 @@ class Choices(QWidget):
 
     def pick(self, key: str) -> None:
         self._options[key].setChecked(True)
+
+    def option(self, key: str) -> Choice:
+        return self._options[key]
 
 
 class Tick(QAbstractButton):
@@ -440,6 +443,33 @@ class BusyBar(QWidget):
         painter.drawRoundedRect(QRectF(-width + self._at * (self.width() + width), 0, width, 6), 3, 3)
 
 
+class PartBar(QWidget):
+    """How far something is."""
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.setFixedHeight(10)
+        self._name, self._part = name, 0.0
+        self.show_part(0)
+
+    def show_part(self, part: float) -> None:
+        self._part = min(1.0, max(0.0, part))
+        self.setAccessibleName(f"{self._name}: {self._part:.0%}")
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        t = theme.now()
+        painter = QPainter(self)
+        painter.setRenderHint(HINT)
+        painter.setPen(Qt.PenStyle.NoPen)
+        box = QRectF(self.rect())
+        painter.setBrush(QColor(t.line))
+        painter.drawRoundedRect(box, 5, 5)
+        if self._part > 0:
+            painter.setBrush(QColor(MUSTARD if t.is_dark else INK))
+            painter.drawRoundedRect(QRectF(0, 0, max(10.0, box.width() * self._part), 10), 5, 5)
+
+
 class FocusRing(QWidget):
     """Shows where the keyboard is: the design's 3 px ring, 2 px away, only when using the keyboard."""
 
@@ -652,9 +682,20 @@ class SidePanel(Bar):
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         area.setWidget(inside)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(*((1, 0, 0, 0) if line == "left" else (0, 0, 1, 0)))
-        outer.addWidget(area)
+        self._outer = QVBoxLayout(self)
+        self._outer.setContentsMargins(*((1, 0, 0, 0) if line == "left" else (0, 0, 1, 0)))
+        self._outer.setSpacing(0)
+        self._outer.addWidget(area)
+
+    def pin(self, *widgets: QWidget, spacing: int = 6) -> None:
+        """Keep these below the rest, where they don't scroll away."""
+        foot = Bar("top")
+        column = QVBoxLayout(foot)
+        column.setContentsMargins(16, 13, 16, 14)
+        column.setSpacing(spacing)
+        for widget in widgets:
+            column.addWidget(widget)
+        self._outer.addWidget(foot)
 
     def add(self, *widgets: QWidget, spacing: int | None = None) -> None:
         """Add widgets; with `spacing`, as one tighter group."""

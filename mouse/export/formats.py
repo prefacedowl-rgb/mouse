@@ -3,7 +3,6 @@
 import subprocess
 import sys
 from dataclasses import dataclass
-from functools import lru_cache
 
 from mouse.core.errors import MouseError
 from mouse.core.paths import program
@@ -47,15 +46,30 @@ def video_options(kind: VideoFormat, encoder: str, width: int, height: int, fps:
     return options
 
 
-def h264_candidates() -> list[str]:
+GRAPHICS_CARD = {"h264_nvenc": "NVIDIA graphics card", "h264_qsv": "Intel graphics", "h264_amf": "AMD graphics card",
+                 "h264_videotoolbox": "graphics card"}  # fmt: skip
+
+
+def h264_candidates(graphics_card: bool = True) -> list[str]:
+    """The quickest first."""
     if sys.platform == "win32":
-        return ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
-    return ["h264_videotoolbox", "h264_videotoolbox:software"]
+        found = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
+    else:
+        found = ["h264_videotoolbox", "h264_videotoolbox:software"]
+    return [encoder for encoder in found if graphics_card or encoder not in GRAPHICS_CARD]
 
 
-@lru_cache(maxsize=32)
+_works: set[tuple[str, str]] = set()  # only good news is remembered, because a busy computer can fail once
+
+
 def encoder_works(encoder: str, pixels: str) -> bool:
     """Really encode a few small frames. Being listed is not proof that it works."""
+    if (encoder, pixels) not in _works and _try_encoder(encoder, pixels):
+        _works.add((encoder, pixels))
+    return (encoder, pixels) in _works
+
+
+def _try_encoder(encoder: str, pixels: str) -> bool:
     kind = next(f for f in FORMATS.values() if f.pixels == pixels)
     process = start(
         [program("ffmpeg"), "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=red:size=320x240:rate=30",
@@ -70,9 +84,20 @@ def encoder_works(encoder: str, pixels: str) -> bool:
         return False
 
 
-def working_encoders(kind: VideoFormat) -> list[str]:
-    wanted = {"mov": ["prores_ks"], "webm": ["libvpx-vp9"], "mp4": h264_candidates()}[kind.key]
+def working_encoders(kind: VideoFormat, graphics_card: bool = True) -> list[str]:
+    wanted = {"mov": ["prores_ks"], "webm": ["libvpx-vp9"], "mp4": h264_candidates(graphics_card)}[kind.key]
     found = [encoder for encoder in wanted if encoder_works(encoder, kind.pixels)]
     if not found:
         raise MouseError(f"This computer cannot make “{kind.label}”. Choose another format.")
+    return found
+
+
+def what_works() -> dict[str, list[str]]:
+    """The working encoders of every format. An empty list means that this computer can't make it."""
+    found = {}
+    for key, kind in FORMATS.items():
+        try:
+            found[key] = working_encoders(kind)
+        except MouseError:
+            found[key] = []
     return found

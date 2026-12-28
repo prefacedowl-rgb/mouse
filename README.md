@@ -13,7 +13,8 @@ A desktop app for Windows and Mac that makes any object talk.
 | M4: app window, Home, Add Photo, Add Voice, Cut Out screen, projects | Done |
 | M5: Face Editor, live preview, Test the voice | Done |
 | M6: moods timeline | Done |
-| M7: export screens | In progress |
+| M7: export screens | Done |
+| M8: opening animation, settings, accessibility, design check | In progress |
 
 ## Set up (Mac)
 
@@ -27,8 +28,8 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
 
     .venv/bin/python -m mouse
 
-Add a photo, add a voice, fix the cut-out, place the face, then save it as a
-`.mouse` project.
+Add a photo, add a voice, fix the cut-out, place the face, add moods, then export
+the video. "Save" keeps everything as a `.mouse` project.
 
 If the wrong thing was cut out, press "Pick the object" and draw a box around the
 right one. "Try again" looks again around what is kept. The brushes fix details.
@@ -53,8 +54,17 @@ On the moods screen:
   one second, Alt: its end), Page Up/Down choose a mood, Enter chooses the mouth at
   the playhead, Delete removes.
 
-The export screen comes in M7. Until then, turn a saved project into a video,
-with the face where you placed it:
+On the export screen:
+
+- Choose MOV (video editors, very large), WebM (websites, small, slower), green
+  screen MP4 (almost every editing app) or a PNG picture of the moment you see.
+- "Fit" follows the object closely. In 9:16, 1:1 and 16:9, drag the object to place
+  it and a yellow corner to resize it. Arrow keys nudge it (Shift: bigger steps).
+- The expected size comes from encoding short pieces of your own video.
+- An export can be paused and cancelled. The computer stays awake meanwhile. The file
+  gets its name only when it is complete, and an export stops before the disk is full.
+
+A saved project can also be exported from the command line:
 
     .venv/bin/python -m mouse.cli --project "My box.mouse" --out talk.mp4
 

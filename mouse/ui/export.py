@@ -1,0 +1,756 @@
+"""Export: choose the kind of file, the frame and the quality, then save the video."""
+
+import threading
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QRectF, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+
+from mouse.app.settings import Settings
+from mouse.app.tasks import Task
+from mouse.audio.overview import Overview
+from mouse.core.document import Document
+from mouse.core.process import show_in_folder
+from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Project
+from mouse.core.project_file import ZOOMS
+from mouse.export.exporter import SPARE_BYTES, DiskFull, Made, check_space, estimate_size, export_video, free_space, save_picture, show_size
+from mouse.export.formats import FORMATS, GRAPHICS_CARD
+from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
+from mouse.export.time_left import TimeLeft, in_words
+from mouse.render.renderer import Movement, ObjectPicture, Renderer, frame_size
+from mouse.ui import theme
+from mouse.ui.face_editor import FRAME_MS
+from mouse.ui.frame_canvas import FrameCanvas
+from mouse.ui.player import SoundBar, clock
+from mouse.ui.stage import Card, Screen
+from mouse.ui.theme import INK, MUSTARD, numbers
+from mouse.ui.voice_sound import VoiceSound
+from mouse.ui.widgets import HINT, Bar, Button, Choice, Choices, Note, PartBar, SidePanel, Slider, Tick, Toolbar, text
+
+KINDS = {
+    "mov": ("Transparent video (MOV)", "For video editors. Very large file."),
+    "webm": ("Transparent video (WebM)", "For websites. Small, but slower."),
+    "mp4": ("Green screen (MP4)", "Works in almost every editing app."),
+    "png": ("Transparent picture (PNG)", "Saves the moment you see now."),
+}
+SHAPE_NAMES = {"fit": "Fit", "9:16": "9:16", "1:1": "1:1", "16:9": "16:9"}
+QUALITY_NAMES = {"720p": "720p", "1080p": "1080p", "4k": "4K"}
+SEE_THROUGH = "Some video players show the see-through part as black. That is normal."
+NOTE_FILE = "export.txt"  # remembers the unfinished video, in the project's working folder
+SETTLE_MS = 600  # how long to wait after a change before measuring the size again
+TELL_EVERY = 0.2  # seconds between two looks at the progress
+
+
+class KindChoice(Choice):
+    """A kind of file, with a line about what it is for."""
+
+    def __init__(self, title: str, detail: str):
+        super().__init__(title, height=54)
+        self.setAccessibleDescription(detail)
+        self._detail = detail
+
+    def explain(self, detail: str) -> None:
+        self._detail = detail
+        self.setAccessibleDescription(detail)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        t = theme.now()
+        painter = QPainter(self)
+        painter.setRenderHint(HINT)
+        if not self.isEnabled():
+            painter.setOpacity(0.45)
+        box = QRectF(self.rect())
+        if self.isChecked():
+            painter.setPen(QPen(QColor(MUSTARD if t.is_dark else INK), 2))
+            painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 11, 11)
+            box.adjust(4, 4, -4, -4)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(t.line if self.underMouse() and self.isEnabled() else t.field))
+        painter.drawRoundedRect(box, 8, 8)
+        lines = QRectF(self.rect()).adjusted(14, 7, -8, -7)
+        painter.setPen(QColor(t.ink))
+        painter.setFont(theme.font(14, 700 if self.isChecked() else 500))
+        painter.drawText(lines, Qt.AlignmentFlag.AlignTop, self.text())
+        painter.setPen(QColor(t.mute))
+        painter.setFont(theme.font(13))
+        painter.drawText(lines, Qt.AlignmentFlag.AlignBottom, self._detail)
+
+
+class ExportBar(Bar):
+    """Replaces the player while a video is being made."""
+
+    def __init__(self):
+        super().__init__("top")
+        self.setFixedHeight(100)
+        self.title, self.detail = text("", weight=600), text("", 13, mute=True)
+        self.detail.setFont(numbers(13))
+        self.bar = PartBar("Progress")
+        self.pause_button = Button("Pause", "pause", "outline")
+        self.pause_button.setMinimumWidth(110)
+        self.cancel_button = Button("Cancel", kind="outline")
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        side.addStretch()
+        side.addWidget(self.title)
+        side.addWidget(self.bar)
+        side.addWidget(self.detail)
+        side.addStretch()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(20, 0, 20, 0)
+        row.setSpacing(10)
+        row.addLayout(side, 1)
+        row.addSpacing(10)
+        row.addWidget(self.pause_button)
+        row.addWidget(self.cancel_button)
+
+
+@dataclass(frozen=True)
+class Order:
+    """Everything one export needs, so that nothing on the screen can change it meanwhile."""
+
+    project: Project
+    sound: Path
+    kind: str
+    quality: str
+    framing: Framing
+    key_colour: str
+    graphics_card: bool
+
+    def renderer(self) -> Renderer:
+        return Renderer(self.project, QUALITIES[self.quality], self.framing)
+
+
+class ExportScreen(Screen):
+    back = Signal()
+    save = Signal()
+    changed = Signal()
+    retry = Signal()  # what went wrong with the sound should be tried again
+
+    def __init__(self, settings: Settings):
+        super().__init__()
+        self._settings = settings
+        self._document: Document | None = None
+        self._object: tuple | None = None  # the cut-out's colours and mask, the parts and the face set
+        self._object_key: tuple | None = None
+        self._suggested: str | None = None
+        self._looking: Task | None = None
+        self._looking_for: tuple | None = None
+        self._works: dict[str, list[str]] | None = None  # the encoders that work, once that is known
+        self._sound: Project | None = None  # once everything about the recording is known
+        self._playable: Path | None = None
+        self._overview: Overview | None = None
+        self._seconds = 0.0
+        self._sizes: dict[tuple, int] = {}
+        self._measuring: Task | None = None
+        self._measured: tuple | None = None
+        self._job: Task | None = None
+        self._target: Path | None = None
+        self._came_from = 0.0  # the moment shown before the export
+        self._pause = threading.Event()
+        self._left = TimeLeft()
+        self._is_full = False
+        self._settle_size = QTimer(self)
+        self._settle_size.setSingleShot(True)
+        self._settle_size.setInterval(SETTLE_MS)
+        self._settle_size.timeout.connect(self._measure)
+        self.sound = VoiceSound(self)
+        self._frames = QTimer(self)
+        self._frames.setTimerType(Qt.TimerType.PreciseTimer)
+        self._frames.setInterval(FRAME_MS)
+        self._frames.timeout.connect(self._show_frame)
+
+        self.back_button = Button("Moods", "back", on_click=self.back.emit)
+        self.save_button = Button("Save", "save", on_click=self.save.emit)
+        self.export_button = Button("Export video…", "save", "primary", on_click=self.choose_file)
+        toolbar = Toolbar(self.back_button, "line", self.save_button, "space", self.export_button)
+        self.canvas = FrameCanvas()
+        self.canvas.moving.connect(self._show_frame_size)
+        self.canvas.settled.connect(self._store_framing)
+        self.player = SoundBar("Play", "Pause")
+        self.player.button.setMinimumWidth(116)
+        self.player.button.clicked.connect(self.toggle)
+        self.player.wave.moved.connect(self._scrubbed)
+        self.progress = ExportBar()
+        self.progress.pause_button.clicked.connect(self.toggle_pause)
+        self.progress.cancel_button.clicked.connect(self.ask_to_cancel)
+        self._bottom = QStackedWidget()
+        self._bottom.setFixedHeight(100)
+        self._bottom.addWidget(self.player)
+        self._bottom.addWidget(self.progress)
+        self._side = self._make_side()
+        self.build(toolbar, self.canvas, self._side, below=self._bottom)
+        self._show_state()
+
+    def _make_side(self) -> SidePanel:
+        side = SidePanel(300)
+        self.note = Note()
+        self.retry_button = Button("Try again", "redo", "outline", on_click=self.retry.emit)
+        side.add(self.note, self.retry_button, spacing=8)
+        self.kinds = Choices({key: KindChoice(*words) for key, words in KINDS.items()}, "Kind of file", stacked=True)
+        self.kinds.picked.connect(lambda kind: self._choose(file_kind=kind))
+        side.add(text("Kind of file", 18, 700), self.kinds, spacing=8)
+
+        self._screen_part = QWidget()
+        column = QVBoxLayout(self._screen_part)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        column.addWidget(text("Background", weight=600))
+        self.colours = Choices({name: Choice(name.capitalize(), paint=_filled(rgb), height=40) for name, rgb in KEY_COLOURS.items()}, "Background colour")
+        self.colours.picked.connect(lambda name: self._choose(key_colour=name))
+        column.addWidget(self.colours)
+        self._colour_note = text("", 13, mute=True, wrap=True)
+        column.addWidget(self._colour_note)
+        self.graphics = Tick("Use the graphics card (faster)")
+        self.graphics.setChecked(self._settings.get("graphics card", bool, True))
+        self.graphics.clicked.connect(self._choose_graphics)
+        column.addWidget(self.graphics)
+        side.add(self._screen_part)
+
+        self.shapes = Choices({key: Choice(name) for key, name in SHAPE_NAMES.items()}, "Shape")
+        self.shapes.option("fit").setAccessibleName("Fit to object")
+        self.shapes.option("fit").setToolTip("Fit to object: closely around the object and its movement")
+        self.shapes.picked.connect(self._choose_shape)
+        self._shape_note = text("", 13, mute=True, wrap=True)
+        side.add(text("Shape", weight=600), self.shapes, self._shape_note, spacing=8)
+        self.size = Slider("Size of the object", round(ZOOMS[0] * 100), round(ZOOMS[1] * 100), 100, "%")
+        self.size.changed.connect(self._resize)
+        self.size.settled.connect(lambda _: self._store_framing())
+        self.middle_button = Button("Whole object in the middle", "reset", "outline", on_click=self._put_back)
+        self.cut_note = Note()
+        self._place_part = QWidget()
+        column = QVBoxLayout(self._place_part)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        for widget in (self.cut_note, self.size, self.middle_button):
+            column.addWidget(widget)
+        side.add(self._place_part)
+
+        self.qualities = Choices({key: Choice(name) for key, name in QUALITY_NAMES.items()}, "Quality")
+        self.qualities.picked.connect(lambda quality: self._choose(quality=quality))
+        self._pixels = text("", 13, mute=True)
+        self._pixels.setFont(numbers(13))
+        side.add(text("Quality", weight=600), self.qualities, self._pixels, spacing=8)
+        self._size_text, self._free_text = text("", weight=600, wrap=True), text("", 13, mute=True, wrap=True)
+        self.space_note = Note()
+        side.column.addStretch()
+        side.pin(self._size_text, self._free_text, self.space_note)
+        return side
+
+    # What this screen needs from the others
+
+    def show_document(self, document: Document | None) -> None:
+        self.pause()
+        self.stop_export(wait=True)
+        self._stop_looking()
+        self._document = document
+        self._object = self._object_key = self._sound = self._playable = self._suggested = None
+        self._sizes.clear()
+        self.canvas.clear()
+        self.canvas.show_card(None)
+        self.note.say("")
+        self.retry_button.hide()
+        self._overview = None
+        self.player.wave.show_bars(())
+        if document is not None:
+            self._show_choices()
+        self._show_state()
+
+    def show_working(self, works: dict[str, list[str]]) -> None:
+        """Which encoders this computer really has. Kinds that can't be made are switched off, and say so."""
+        self._works = works
+        for key, encoders in works.items():
+            option = self.kinds.option(key)
+            option.setEnabled(bool(encoders))
+            option.explain(KINDS[key][1] if encoders else "This computer can’t make this kind.")
+        self._show_choices()
+        self._show_state()
+
+    def show_object(self, version: tuple, picture: ObjectPicture, colours: np.ndarray, mask: np.ndarray, rough: Project, face_set: str) -> None:
+        """`rough` has the movement settings. The sound in it may still be incomplete."""
+        content = self._document.content
+        key = (version, content.parts, face_set, rough.brow_movement, rough.ear_wiggle, rough.bounce)
+        if key == self._object_key or key == self._looking_for:
+            return
+        self._stop_looking()
+        self._looking_for = key
+        if self._object is None:
+            self.canvas.show_card(Card("Getting the video ready…", "This only takes a moment.", busy=True))
+        mask = mask.copy()  # painting goes on in the same array later
+        project = replace(rough, rgb=colours, mask=mask, parts=content.parts, face_set=face_set)
+
+        def look(task: Task):
+            small = Renderer(project, 240)
+            return small.area, suggest_key_colour(small.straight(0))
+
+        def done(result) -> None:
+            self._looking = self._looking_for = None
+            area, self._suggested = result
+            self._object, self._object_key = (colours, mask, project.parts, face_set), key
+            self.canvas.show_card(None)
+            self.canvas.show_scene(picture, project.parts, face_set, Movement.of(project), area)
+            self._show_choices()
+            self._show_state()
+            self._plan_measuring()
+
+        def failed(message: str) -> None:
+            self._looking = self._looking_for = None
+            self.canvas.show_card(Card("The object couldn’t be shown", message, Button("Back to Moods", "back", on_click=self.back.emit)))
+
+        self._looking = Task(look)
+        self._looking.done.connect(done)
+        self._looking.failed.connect(failed)
+        self._looking.start()
+
+    def use_sound(self, moods) -> None:
+        """Take what the moods screen knows so far. Mouth shapes for a long recording can still be on their way."""
+        if self.is_exporting:
+            return
+        editor = moods.editor
+        if editor is None:
+            return
+        self._seconds = editor.seconds
+        self.canvas.motion = moods.canvas.motion
+        self.canvas.update()
+        self._playable = moods.playable
+        if moods.overview is not None and moods.overview is not self._overview:
+            self._overview = moods.overview
+            self.player.wave.show_bars(moods.overview.bars(0, self._seconds / 500, 500))
+        problem = moods.problem
+        self.note.say(problem or ("" if moods.lips else f"Finding mouth shapes… {moods.reading:.0%}. You can choose everything meanwhile."))
+        self.retry_button.setVisible(bool(problem))
+        project = moods.project() if moods.is_heard and moods.lips and moods.is_settled else None
+        if project is not None and (self._sound is None or not _same_sound(project, self._sound)):
+            self._sizes.clear()
+            self._sound = project
+            self._plan_measuring()
+        elif project is None:
+            self._sound = None
+        self._show_moment(self.canvas.seconds)
+        self._show_state()
+
+    def start_at(self, seconds: float) -> None:
+        self._show_moment(seconds)
+
+    # Choices
+
+    @property
+    def kind(self) -> str:
+        return self.kinds.value
+
+    @property
+    def key_colour(self) -> str:
+        chosen = self._document.content.key_colour if self._document else "auto"
+        return (self._suggested or "green") if chosen == "auto" else chosen
+
+    def _choose(self, **changes) -> None:
+        self.canvas.show_card(None)
+        self._document.update(**changes)
+        self._show_choices()
+        self._show_state()
+        self._plan_measuring()
+        self.changed.emit()
+
+    def _choose_shape(self, shape: str) -> None:
+        self._choose(framing=Framing(shape))
+
+    def _resize(self, percent: int) -> None:
+        self.canvas.resize_object(percent / 100)
+        self._show_cut()
+
+    def _put_back(self) -> None:
+        self._choose_shape(self.canvas.framing.shape)
+
+    def _choose_graphics(self) -> None:
+        self._settings.set("graphics card", self.graphics.isChecked())
+        self._plan_measuring()
+
+    def _store_framing(self) -> None:
+        self._choose(framing=self.canvas.framing)
+
+    def _show_choices(self) -> None:
+        """Make the screen say what the project says."""
+        if self._document is None:
+            return
+        content, kind = self._document.content, self._document.content.file_kind
+        if not self.kinds.option(kind).isEnabled():
+            kind = next(key for key in KINDS if self.kinds.option(key).isEnabled())
+        self.kinds.pick(kind)
+        self.shapes.pick(content.framing.shape)
+        self.qualities.pick(content.quality)
+        self._screen_part.setVisible(kind == "mp4")
+        self.colours.pick(self.key_colour)
+        best = f"{self._suggested.capitalize()} is least like your object and its face." if self._suggested else ""
+        self._colour_note.setText(best)
+        self._colour_note.setVisible(bool(best))
+        cards = [e for e in (self._works or {}).get("mp4", []) if e in GRAPHICS_CARD]
+        self.graphics.setVisible(bool(cards))
+        self.canvas.background = KEY_COLOURS[self.key_colour] if kind == "mp4" else None
+        self.canvas.set_framing(content.framing)
+        self.export_button.setText("Export picture…" if kind == "png" else "Export video…")
+        self.export_button.setAccessibleName(self.export_button.text())
+        self.export_button.updateGeometry()
+        self._show_frame_size()
+
+    def _show_frame_size(self) -> None:
+        framing, fits = self.canvas.framing, self.canvas.framing.shape == "fit"
+        self._shape_note.setText("Fit follows the object and its movement closely." if fits else "Drag the object to place it, and a corner to resize it.")
+        self._place_part.setVisible(not fits)
+        self.size.set(round(framing.zoom * 100))
+        self._show_cut()
+        if self.canvas._area is not None:
+            width, height = frame_size(self.canvas._area, framing.shape, QUALITIES[self.qualities.value])
+            self._pixels.setText(f"{width} × {height}" + ("" if self.kind == "png" else ", 30 frames a second"))
+
+    def _show_cut(self) -> None:
+        cut = self.canvas.is_cut_off and self.canvas.framing.shape != "fit"
+        self.cut_note.say("Part of the object leaves the frame, so it will be cut off." if cut else "")
+
+    # The size of the file
+
+    def _order(self) -> Order | None:
+        if self._object is None or self._sound is None:
+            return None
+        colours, mask, parts, face_set = self._object
+        content = self._document.content
+        project = replace(self._sound, rgb=colours, mask=mask, parts=parts, face_set=face_set)
+        return Order(project, self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked())
+
+    def _size_key(self) -> tuple:
+        content = self._document.content
+        return self._object_key, self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked()
+
+    def _plan_measuring(self) -> None:
+        self._stop_measuring()
+        self._settle_size.start()
+        self._show_size()
+
+    def _stop_measuring(self) -> None:
+        self._settle_size.stop()
+        if self._measuring is not None:
+            self._measuring.stop()
+            self._measuring = None
+
+    def _measure(self) -> None:
+        """Make a few short pieces of the real video to see how big it will be."""
+        order = self._order()
+        if order is None or order.kind == "png" or self.is_exporting or not self.isVisible():
+            return
+        key = self._size_key()
+        if key in self._sizes:
+            return
+
+        def done(size: int) -> None:
+            self._measuring = None
+            self._sizes[key] = size
+            self._show_size()
+
+        def failed(message: str) -> None:
+            self._measuring = None
+            self._size_text.setText(message)
+
+        self._measuring = Task(lambda task: estimate_size(order.renderer(), order.kind, order.key_colour, order.graphics_card, task.cancel))
+        self._measuring.done.connect(done)
+        self._measuring.failed.connect(failed)
+        self._measuring.start()
+
+    def _folder(self) -> Path:
+        """Where videos were saved last, or the computer's own folder for them."""
+        for folder in (self._settings.get("videos folder", str, ""), QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)):
+            if folder and Path(folder).is_dir():
+                return Path(folder)
+        return Path.home()
+
+    def _show_size(self) -> None:
+        self.space_note.say("")
+        self._free_text.setText("")
+        if self._document is None or self.kind == "png":
+            self._size_text.setText("One picture, usually a few MB" if self._document else "")
+            return
+        size = self._sizes.get(self._size_key())
+        if size is None:
+            self._size_text.setText("Working out the size…" if self._sound else "The size is shown once the mouth shapes are ready.")
+            return
+        try:
+            free = free_space(self._folder())
+        except OSError:
+            free = 0
+        self._size_text.setText(f"About {show_size(size)}")
+        self._free_text.setText(f"{clock(self._seconds, False)} long. {show_size(free)} free on this disk.")
+        if size + SPARE_BYTES > free:
+            other = {"mov": "WebM and green screen files are much smaller.", "webm": "Choose a lower quality or another disk.",
+                     "mp4": "Choose WebM, a lower quality or another disk."}[self.kind]  # fmt: skip
+            self.space_note.say(f"There isn’t enough space for this. {other}")
+
+    # Making the file
+
+    @property
+    def is_exporting(self) -> bool:
+        return self._job is not None
+
+    @property
+    def is_ready(self) -> bool:
+        return not self.is_exporting and self._object is not None and self._sound is not None
+
+    def choose_file(self) -> None:
+        if not self.is_ready:
+            return
+        self.pause()
+        self.size.finish()
+        self._show_state()
+        ending = f".{self.kind}"
+        name = "".join("-" if c in '<>:"/\\|?*' else c for c in self._document.name)
+        kinds = f"{KINDS[self.kind][0].split(' (')[0]} (*{ending})"
+        chosen, _ = QFileDialog.getSaveFileName(self, "Export", str(self._folder() / f"{name}{ending}"), kinds)
+        if not chosen:
+            return
+        target = Path(chosen)
+        if target.suffix.lower() != ending:
+            target = target.with_name(target.name + ending)
+            if target.exists() and self.window().ask(f"Replace “{target.name}”?", "A file with this name is already there.",
+                                                     {"replace": "Replace it", "cancel": "Cancel"}) != "replace":  # fmt: skip
+                return
+        self._settings.set("videos folder", str(target.parent))
+        self.export_to(target)
+
+    def export_to(self, target: Path) -> None:
+        order = self._order()
+        if order is None or self.is_exporting:
+            return
+        self._stop_measuring()
+        self.canvas.show_card(None)
+        self._pause = pause = threading.Event()
+        self._left = left = TimeLeft()
+        self._is_full, self._target = False, target
+        self._came_from = self.canvas.seconds
+        seconds, expected, note = self.canvas.seconds, self._sizes.get(self._size_key()), self._document.folder / NOTE_FILE
+
+        def work(task: Task) -> Made:
+            renderer = order.renderer()
+            if order.kind == "png":
+                save_picture(renderer, seconds, target)
+                return Made(target, "")
+            told = 0.0
+
+            def progress(done: int, total: int) -> None:
+                nonlocal told
+                now = time.monotonic()
+                if now - told >= TELL_EVERY or done == total:
+                    told = now
+                    left.note(now, done, total)
+                    task.show_progress(done / total)
+
+            try:
+                size = expected or estimate_size(renderer, order.kind, order.key_colour, order.graphics_card, task.cancel)
+                if target.parent.is_dir():
+                    check_space(size, target.parent)
+                return export_video(renderer, order.sound, target, order.kind, order.key_colour, progress, task.cancel, pause, order.graphics_card, note)
+            except DiskFull:
+                self._is_full = True
+                raise
+
+        self._job = Task(work)
+        self._job.progress.connect(self._show_progress)
+        self._job.done.connect(self._made)
+        self._job.failed.connect(self._not_made)
+        self.progress.title.setText(f"Making “{target.name}”")
+        self.progress.detail.setText("Getting ready…")
+        self.progress.bar.show_part(0)
+        self._show_paused()
+        self._show_state()
+        self.progress.pause_button.setFocus()
+        self._job.start()
+
+    def _show_progress(self, part: float) -> None:
+        if not self.is_exporting:
+            return
+        self.progress.bar.show_part(part)
+        self.canvas.seconds = part * self._seconds  # the picture shows how far it is
+        self.canvas.update()
+        if self._pause.is_set():
+            return
+        left = self._left.seconds()
+        self.progress.detail.setText(f"{part:.0%} done" if left is None else f"{part:.0%} done, {in_words(left)} left")
+        if part >= 1:
+            self.progress.detail.setText("Finishing the file…")
+
+    def toggle_pause(self) -> None:
+        if not self.is_exporting:
+            return
+        if self._pause.is_set():
+            self._left.skip()
+            self._pause.clear()
+        else:
+            self._pause.set()
+        self._show_paused()
+
+    def _show_paused(self) -> None:
+        button, paused = self.progress.pause_button, self._pause.is_set()
+        button.icon_name = "play" if paused else "pause"
+        button.setText("Carry on" if paused else "Pause")
+        button.setAccessibleName(button.text())
+        button.update()
+        if paused:
+            self.progress.detail.setText("Paused")
+
+    def ask_to_cancel(self) -> None:
+        if self.is_exporting and self.confirm_stop():
+            self.stop_export()
+
+    def confirm_stop(self) -> bool:
+        """Ask before throwing away what is already made. Nothing is asked if there is nothing to lose."""
+        if not self.is_exporting:
+            return True
+        answer = self.window().ask("Stop making this video?", "What is made so far will be thrown away.", {"keep": "Keep going", "stop": "Stop"})
+        return answer == "stop" or not self.is_exporting
+
+    def stop_export(self, wait: bool = False) -> None:
+        """The unfinished file is removed in the background, or before going on with `wait`."""
+        if self._job is None:
+            return
+        job, self._job = self._job, None
+        job.stop()
+        if wait:
+            job.ended.wait(10)
+        self._over()
+
+    def _over(self) -> None:
+        self._job = None
+        self._show_moment(self._came_from)
+        self._show_state()
+        self._show_size()
+
+    def _made(self, made: Made) -> None:
+        self._over()
+        is_picture = not made.encoder
+        words = f"“{made.path.name}” is saved."
+        if self._target is not None and made.path != self._target:
+            words = f"“{self._target.name}” is open in another app, so it is saved as “{made.path.name}”."
+        if made.path.suffix.lower() in {".mov", ".webm"}:
+            words += f" {SEE_THROUGH}"
+        folder = Button("Show in folder", "folder", "hero", on_click=lambda: self._show_file(made.path))
+        self.canvas.show_card(Card("Your picture is ready" if is_picture else "Your video is ready", words, folder,
+                                   Button("Close", on_click=lambda: self.canvas.show_card(None))))  # fmt: skip
+        folder.setFocus()
+        if not self.window().isActiveWindow():
+            QApplication.alert(self.window())
+
+    def _show_file(self, path: Path) -> None:
+        if path.is_file():
+            show_in_folder(path)
+        else:
+            self.window().show_problem(f"“{path.name}” isn’t there any more. It may have been moved or deleted.")
+
+    def _not_made(self, message: str) -> None:
+        self._over()
+        buttons = [Button("Choose another place…", "folder", "hero", on_click=self.choose_file)]
+        if self._is_full:
+            for kind in ("webm", "mp4"):
+                if kind != self.kind and self.kind != "webm" and self.kinds.option(kind).isEnabled():
+                    label = "Use WebM instead" if kind == "webm" else "Use a green screen instead"
+                    buttons.append(Button(label, kind="outline", on_click=lambda k=kind: self._choose(file_kind=k)))
+        else:
+            target = self._target
+            buttons.append(Button("Try again", "redo", "outline", on_click=lambda: self.export_to(target)))
+        buttons.append(Button("Close", on_click=lambda: self.canvas.show_card(None)))
+        title = "There isn’t enough disk space" if self._is_full else "The picture wasn’t saved" if self.kind == "png" else "The video wasn’t made"
+        self.canvas.show_card(Card(title, message, *buttons))
+        buttons[0].setFocus()
+
+    def _show_state(self) -> None:
+        busy = self.is_exporting
+        self._side.setEnabled(not busy)
+        self.back_button.setEnabled(not busy)
+        self.save_button.setEnabled(not busy)
+        self.export_button.setEnabled(self.is_ready)
+        self.canvas.is_locked = busy
+        self.canvas.show_cursor()
+        self.canvas.update()
+        self._bottom.setCurrentWidget(self.progress if busy else self.player)
+        self.player.button.setEnabled(self._playable is not None)
+
+    # Playing
+
+    @property
+    def is_playing(self) -> bool:
+        return self._frames.isActive()
+
+    def toggle(self) -> None:
+        self.pause() if self.is_playing else self.play()
+
+    def play(self) -> None:
+        if self._playable is None or self.is_exporting:
+            return
+        at = self.canvas.seconds
+        self.sound.play(self._playable, at if at < self._seconds - 0.02 else 0.0, 0.0, self._seconds, False)
+        self._frames.start()
+        self._show_playing(True)
+
+    def pause(self) -> None:
+        if self.is_playing:
+            self._frames.stop()
+            self.sound.stop()
+            self._show_playing(False)
+
+    def _show_playing(self, playing: bool) -> None:
+        self.player.show_playing(playing)
+        self.player.button.icon_name = "pause" if playing else "play"
+
+    def _show_frame(self) -> None:
+        over = self.sound.is_over
+        self._show_moment(self.sound.position)
+        if over:
+            self.pause()
+
+    def _show_moment(self, seconds: float) -> None:
+        self.canvas.seconds = seconds
+        self.canvas.update()
+        self.player.wave.set_part(seconds / self._seconds if self._seconds else 0)
+        name = self._document.content.voice.name if self._document and self._document.content.voice else ""
+        self.player.say(name, f"{clock(seconds)} of {clock(self._seconds)}" if self._seconds else "")
+
+    def _scrubbed(self, part: float) -> None:
+        playing = self.is_playing
+        self.pause()
+        self._show_moment(part * self._seconds)
+        if playing:
+            self.play()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat() and not self.is_exporting:
+            self.toggle()
+        else:
+            super().keyPressEvent(event)
+
+    # The project
+
+    def _stop_looking(self) -> None:
+        self._stop_measuring()
+        if self._looking is not None:
+            self._looking.stop()
+        self._looking = self._looking_for = None
+
+    def commit(self) -> None:
+        self.canvas.finish()
+        self.size.finish()
+
+    def leave(self) -> None:
+        self.pause()
+        self.commit()
+        self._stop_measuring()
+
+
+def _filled(rgb: tuple[int, int, int]):
+    return lambda painter, box: painter.fillRect(box, QColor(*rgb))
+
+
+def _same_sound(a: Project, b: Project) -> bool:
+    """Whether two versions of the recording's movement would give the same video."""
+    return (a.mouth is b.mouth or a.mouth == b.mouth) and all(
+        getattr(a, name) is getattr(b, name) or getattr(a, name) == getattr(b, name)
+        for name in ("loudness", "pitch", "moods", "blinking", "brow_movement", "ear_wiggle", "bounce", "seed")
+    )

@@ -20,10 +20,13 @@ from mouse.core.paths import data_folder
 from mouse.core.project_file import SUFFIX, make_thumbnail, open_project, save_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
+from mouse.export.exporter import clear_unfinished
+from mouse.export.formats import what_works
 from mouse.ui import theme
 from mouse.ui.add_photo import AddPhoto
 from mouse.ui.add_voice import AddVoice
 from mouse.ui.cut_out import CutOut
+from mouse.ui.export import NOTE_FILE, ExportScreen
 from mouse.ui.face_editor import FaceScreen
 from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
@@ -89,8 +92,8 @@ class Window(QWidget):
         self.title = TitleBar()
         self.stack = QStackedWidget()
         self.home, self.photo, self.voice, self.cutout, self.face = Home(), AddPhoto(), AddVoice(), CutOut(), FaceScreen()
-        self.moods = MoodsScreen()
-        for screen in (self.home, self.photo, self.voice, self.cutout, self.face, self.moods):
+        self.moods, self.export = MoodsScreen(), ExportScreen(settings)
+        for screen in (self.home, self.photo, self.voice, self.cutout, self.face, self.moods, self.export):
             self.stack.addWidget(screen)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -109,6 +112,9 @@ class Window(QWidget):
         self._fit_on_screen()
         self._offer_recovery()
         self.show_home()
+        self._checking = Task(lambda task: what_works())  # which kinds of video this computer can really make
+        self._checking.done.connect(self.export.show_working)
+        self._checking.start()
 
     def _fit_on_screen(self) -> None:
         room = self.screen().availableGeometry()
@@ -116,7 +122,8 @@ class Window(QWidget):
         self.move(room.center() - QPoint(self.width() // 2, self.height() // 2))
 
     def _connect(self) -> None:
-        home, photo, voice, cutout, face, moods = self.home, self.photo, self.voice, self.cutout, self.face, self.moods
+        home, photo, voice, cutout, face = self.home, self.photo, self.voice, self.cutout, self.face
+        moods, export = self.moods, self.export
         home.new.connect(self.new_project)
         home.dropped.connect(self._dropped_on_home)
         home.open_file.connect(self.choose_project)
@@ -142,8 +149,13 @@ class Window(QWidget):
         face.next.connect(lambda: self.show_screen(moods))
         face.heard.connect(self._feed_moods)
         moods.back.connect(lambda: self.show_screen(face))
-        moods.next.connect(lambda: self.save(then=self.close_project))
-        for screen in (photo, voice, cutout, face, moods):
+        moods.next.connect(self._go_to_export)
+        moods.got_further.connect(self._feed_export)
+        cutout.finished.connect(self._feed_export)
+        export.back.connect(lambda: self.show_screen(moods))
+        export.retry.connect(self._retry_sound)
+        export.changed.connect(self._show_name)
+        for screen in (photo, voice, cutout, face, moods, export):
             screen.save.connect(lambda: self.save())
         voice.changed.connect(self._show_name)
         cutout.changed.connect(self._show_name)
@@ -225,6 +237,7 @@ class Window(QWidget):
         self.stack.setCurrentWidget(screen)
         self._feed_face()
         self._feed_moods()
+        self._feed_export()
         self._show_name()
 
     def _feed_face(self) -> None:
@@ -247,12 +260,32 @@ class Window(QWidget):
     def _feed_moods(self) -> None:
         """Lip sync for the whole recording starts in the Face Editor, once its short piece is done, because it can take minutes."""
         screen = self.stack.currentWidget()
-        if self.document is None or self.voice.current is None or screen not in (self.face, self.moods) or self.face.is_listening:
+        if self.document is None or self.voice.current is None or screen not in (self.face, self.moods, self.export) or self.face.is_listening:
             return
         if screen is self.moods and self.face.placed:
             self.moods.show_face(*self.face.placed)
         media, voice = self.voice.current
         self.moods.use_voice(media, voice)
+
+    def _go_to_export(self) -> None:
+        moment = self.moods.timeline.playhead  # the export screen shows the same moment
+        self.show_screen(self.export)
+        self.export.start_at(moment)
+
+    def _feed_export(self) -> None:
+        if self.document is None or self.stack.currentWidget() is not self.export:
+            return
+        cutout, face = self.cutout.result, self.face.placed
+        if cutout and face and self.moods.loudness is not None:
+            version, _, colours, mask = cutout
+            _, picture, _, face_set = face
+            self.export.show_object(version, picture, colours, mask, self.moods.project(), face_set)
+        self.export.use_sound(self.moods)
+
+    def _retry_sound(self) -> None:
+        self._feed_moods()
+        self.moods.try_again()
+        self._feed_export()
 
     def show_home(self) -> None:
         self.home.show_projects([(path, self.settings.thumbnail(path)) for path in self.settings.recent])
@@ -280,11 +313,12 @@ class Window(QWidget):
         self.cutout.show_document(document)
         self.face.show_document(document)
         self.moods.show_document(document)
+        self.export.show_document(document)
 
     def _drop_document(self) -> None:
         """Close the project and delete its working folder."""
         document, self.document = self.document, None
-        for screen in (self.voice, self.cutout, self.face, self.moods):
+        for screen in (self.export, self.voice, self.cutout, self.face, self.moods):
             screen.show_document(None)
         if self._lock is not None:
             self._lock.unlock()
@@ -310,6 +344,9 @@ class Window(QWidget):
         if document is None:
             then()
             return
+        if not self.export.confirm_stop():
+            return
+        self.export.stop_export(wait=True)
         self._commit()
         if document.is_changed and document.content.photo:
             answer = self.ask(f"Save “{document.name}”?", "If you don’t save, your changes will be lost.",
@@ -469,6 +506,7 @@ class Window(QWidget):
             if not lock.tryLock(0):
                 continue  # open in another window
             lock.unlock()
+            clear_unfinished(folder / NOTE_FILE)
             document = Document.recover(folder)
             if document is None:
                 shutil.rmtree(folder, ignore_errors=True)
@@ -540,6 +578,7 @@ class Window(QWidget):
         self.cutout.show_document(self.document)
         self.face.show_document(self.document)
         self.moods.show_document(self.document)
+        self.export.show_document(self.document)
         self._show_name()
 
     def choose_voice(self) -> None:

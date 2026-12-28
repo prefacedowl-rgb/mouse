@@ -37,3 +37,13 @@ class ErrorReader:
     def text(self) -> str:
         self._thread.join(timeout=5)
         return "\n".join(self._lines)
+
+
+def show_in_folder(path: Path) -> None:
+    """Open the computer's own file window with this file chosen."""
+    if sys.platform == "win32":
+        start(["explorer", "/select,", path])
+    elif sys.platform == "darwin":
+        start(["/usr/bin/open", "-R", path])
+    else:
+        start(["xdg-open", path.parent])

@@ -14,7 +14,7 @@ from mouse.animation.moods import MoodSpan
 from mouse.core.document import Document, Edges
 from mouse.core.errors import MouseError
 from mouse.core.history import History
-from mouse.core.project import default_face
+from mouse.core.project import Framing, default_face
 from mouse.core.project_file import VERSION, make_thumbnail, open_project, save_project
 
 NAME = "mluvící krabice बोलता डिब्बा બોક્સ"
@@ -231,3 +231,13 @@ def test_history():
     for _ in range(600):
         history.undo()
     assert not history.can_undo and history.can_redo
+
+
+def test_the_choices_for_the_video_are_saved_and_checked(document, tmp_path):
+    document.update(file_kind="webm", quality="4k", key_colour="magenta", framing=Framing("9:16", 1.5, -0.2, 0.5))
+    save_project(document, tmp_path / "a.mouse")
+    opened = open_project(tmp_path / "a.mouse", tmp_path / "again").content
+    assert (opened.file_kind, opened.quality, opened.key_colour, opened.framing) == ("webm", "4k", "magenta", Framing("9:16", 1.5, -0.2, 0.5))
+    for i, wrong in enumerate(({"kind": "exe"}, {"shape": "2:1"}, {"zoom": 0}, {"shift_x": 9}, {"quality": 1080}, {"key_colour": "red"})):
+        with pytest.raises(MouseError, match="damaged"):
+            open_project(rewrite(tmp_path / "a.mouse", lambda d: d["video"].update(wrong)), tmp_path / f"wrong{i}")

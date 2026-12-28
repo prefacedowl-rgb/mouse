@@ -107,11 +107,14 @@ class MoodsScreen(Screen):
     next = Signal()
     save = Signal()
     changed = Signal()
+    got_further = Signal()  # another part of the sound is known, or the movement changed
 
     def __init__(self):
         super().__init__()
         self._document: Document | None = None
         self.editor: TimelineEditor | None = None
+        self.overview: Overview | None = None
+        self.reading = 0.0  # how much of the lip sync is done
         self.loudness: Loudness | None = None  # these arrive one by one, in this order for a long recording
         self.playable: Path | None = None
         self.pitch: Pitch | None = None
@@ -132,7 +135,7 @@ class MoodsScreen(Screen):
         self.undo_button = Button("Undo", "undo", hint=UNDO_HINT, on_click=self.undo)
         self.redo_button = Button("Redo", "redo", hint=REDO_HINT, on_click=self.redo)
         self.save_button = Button("Save", "save", on_click=self.save.emit)
-        self.next_button = Button("Save and finish", "next", "primary", icon_after=True, on_click=self.next.emit)
+        self.next_button = Button("Next: export", "next", "primary", icon_after=True, on_click=self.next.emit)
         toolbar = Toolbar(Button("Face", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.save_button,
                           "space", self.next_button)  # fmt: skip
         self.canvas = Preview()
@@ -266,7 +269,7 @@ class MoodsScreen(Screen):
         self.pause()
         self._stop_tasks()
         self._document, self.editor, self.lips, self._of, self._voice = document, None, None, None, None
-        self.loudness = self.playable = self.pitch = None
+        self.loudness = self.overview = self.playable = self.pitch = None
         self.canvas.clear()
         self.canvas.show_card(None)
         self.timeline.show_editor(None)
@@ -327,13 +330,15 @@ class MoodsScreen(Screen):
         self._listening.append(task.start())
 
     def _use_loudness(self, result: tuple[Loudness, Overview]) -> None:
-        self.loudness, overview = result
-        self.timeline.show_sound(overview)
+        self.loudness, self.overview = result
+        self.timeline.show_sound(self.overview)
         self._work_out()
+        self.got_further.emit()
 
     def _use_playable(self, playable: Path) -> None:
         self.playable = playable
         self._show_state()
+        self.got_further.emit()
 
     def _use_pitch(self, pitch: Pitch) -> None:
         self.pitch = pitch
@@ -345,9 +350,22 @@ class MoodsScreen(Screen):
         """Whether everything about the sound is known."""
         return None not in (self.loudness, self.playable, self.pitch)
 
+    def try_again(self) -> None:
+        """After `problem`. The window gives the recording again if that is what went wrong."""
+        if self._of is not None and self._voice is not None and self.lips is None and self._reading is None:
+            self._read_lips()
+
+    @property
+    def problem(self) -> str:
+        """Why the video can't be made, if something here went wrong."""
+        if self._reading is None and self.lips is None and self._voice is not None:
+            return self.note.message
+        return self.note.message if self._of is None else ""
+
     def _sound_failed(self, message: str) -> None:
         self._of = None  # so that coming back to this screen tries again
         self.note.say(message)
+        self.got_further.emit()
 
     def _read_lips(self) -> None:
         if self._reading is not None:
@@ -362,7 +380,9 @@ class MoodsScreen(Screen):
         self._reading.start()
 
     def _show_progress(self, part: float) -> None:
+        self.reading = part
         self.timeline.show_mouth(None, f"Finding mouth shapes… {part:.0%}. You can add moods meanwhile.")
+        self.got_further.emit()
 
     def _use_lips(self, lips: LipSync) -> None:
         self._reading, self.lips = None, lips
@@ -377,6 +397,7 @@ class MoodsScreen(Screen):
         self._reading = None
         self._say_lips(message)
         self.timeline.show_mouth(None, "No mouth shapes yet.")
+        self.got_further.emit()
 
     def _say_lips(self, message: str) -> None:
         self.note.say(message)
@@ -399,13 +420,14 @@ class MoodsScreen(Screen):
         if self._moving is not None:
             self._is_stale = True
             return
-        project = self._project()
+        project = self.project()
         self._moving = Task(lambda task: Motion(project))
         self._moving.done.connect(self._use_motion)
         self._moving.failed.connect(lambda _: self._use_motion(None))
         self._moving.start()
 
-    def _project(self) -> Project:
+    def project(self) -> Project:
+        """Everything about the sound and the movement. It has no picture and no face yet."""
         now, content = self.editor.now, self._document.content
         mouth = self.mouth or MouthTimeline((0,), REST, max(1, round(self._voice.seconds * RATE)), RATE)
         sliders = {name: getattr(now, name) for name in SLIDERS}
@@ -422,6 +444,8 @@ class MoodsScreen(Screen):
         if self._is_stale:
             self._is_stale = False
             self._work_out()
+        else:
+            self.got_further.emit()
 
     @property
     def is_settled(self) -> bool:

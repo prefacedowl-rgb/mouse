@@ -29,6 +29,7 @@ class Task(QObject):
         super().__init__()
         self._work = work
         self.cancel = threading.Event()
+        self.ended = threading.Event()  # the work is over, whatever came of it
         self._ended.connect(self._report)
         self._went_on.connect(self._report_progress)
 
@@ -61,6 +62,7 @@ class Task(QObject):
         except Exception:
             log.exception("unexpected error in the background")
             problem = PROBLEM
+        self.ended.set()
         self._ended.emit(result, problem)
 
     @Slot(object, object)

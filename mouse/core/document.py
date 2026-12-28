@@ -18,7 +18,7 @@ import numpy as np
 from mouse.animation.moods import MoodSpan
 from mouse.core.errors import MouseError
 from mouse.core.photo import Photo, load_photo
-from mouse.core.project import Part
+from mouse.core.project import Framing, Part
 from mouse.lipsync.timeline import MouthFix
 
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
@@ -58,6 +58,11 @@ class Content:
     ear_wiggle: float = 0.5
     bounce: float = 0.5
     seed: int = 1
+    # The video
+    file_kind: str = "mov"  # a key of FORMATS, or png
+    quality: str = "1080p"
+    key_colour: str = "auto"  # auto is the one least like the object
+    framing: Framing = Framing()
 
 
 @dataclass(eq=False)

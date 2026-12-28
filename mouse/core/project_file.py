@@ -5,6 +5,7 @@ cut-out: the mask that was found, and the same mask after painting.
 Version 2 added the cut-out. Files without one still open, and the cut-out
 step then runs for them. Version 3 added four-corner tilt, opacity, and parts
 from different face sets. Version 4 added corrected mouth shapes.
+Version 5 added the choices for the video.
 """
 
 import json
@@ -24,16 +25,19 @@ from mouse.animation.moods import MOODS, MoodSpan
 from mouse.core.document import FILE_NAME, PHOTO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
 from mouse.core.errors import MouseError
 from mouse.core.placing import can_be_drawn
-from mouse.core.project import Part, object_box
+from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Part, object_box
+from mouse.export.formats import FORMATS
+from mouse.export.key_colour import KEY_COLOURS
 from mouse.lipsync.timeline import MouthFix
 
-VERSION = 4
+VERSION = 5
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
 SLIDERS = ("blinking", "brow_movement", "ear_wiggle", "bounce")
 SPARE_BYTES = 50_000_000
 MOST_PARTS = 1000
+ZOOMS, MOST_SHIFT = (0.1, 3.0), 0.5  # the middle of the object stays inside the frame
 MOST_MOODS, MOST_FIXES = 20_000, 500_000
 
 
@@ -52,13 +56,14 @@ def content_to_json(content: Content) -> dict:
         "mouth_fixes": [[fix.start, fix.end, fix.shape] for fix in content.mouth_fixes],
         "sliders": {name: getattr(content, name) for name in SLIDERS},
         "seed": content.seed,
+        "video": {"kind": content.file_kind, "quality": content.quality, "key_colour": content.key_colour, **asdict(content.framing)},
     }
 
 
 def content_from_json(data: dict) -> Content:
     """Check every value, because the file may be damaged or made by someone else."""
     face, sliders = _get(data, "face", dict, {}), _get(data, "sliders", dict, {})
-    edges = _get(data, "edges", dict, {})
+    edges, video = _get(data, "edges", dict, {}), _get(data, "video", dict, {})
     seed = _get(data, "seed", int, 1)
     if seed < 0:
         raise _Wrong("seed")
@@ -72,6 +77,11 @@ def content_from_json(data: dict) -> Content:
         moods=_moods(_get(data, "moods", list, [])),
         mouth_fixes=_fixes(_get(data, "mouth_fixes", list, [])),
         seed=seed,
+        file_kind=_one_of(video, "kind", (*FORMATS, "png"), "mov"),
+        quality=_one_of(video, "quality", QUALITIES, "1080p"),
+        key_colour=_one_of(video, "key_colour", ("auto", *KEY_COLOURS), "auto"),
+        framing=Framing(_one_of(video, "shape", SHAPE_RATIOS, "fit"), _number(video, "zoom", *ZOOMS, 1),
+                        _number(video, "shift_x", -MOST_SHIFT, MOST_SHIFT, 0), _number(video, "shift_y", -MOST_SHIFT, MOST_SHIFT, 0)),
         **{name: _number(sliders, name, 0, 1, 0.5) for name in SLIDERS},
     )  # fmt: skip
 
@@ -79,6 +89,13 @@ def content_from_json(data: dict) -> Content:
 def _get(data: dict, key: str, kind: type, default):
     value = data.get(key, default)
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise _Wrong(key)
+    return value
+
+
+def _one_of(data: dict, key: str, known, default: str) -> str:
+    value = _get(data, key, str, default)
+    if value not in known:
         raise _Wrong(key)
     return value
 

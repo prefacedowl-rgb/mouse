@@ -14,26 +14,15 @@ import skia
 from mouse.animation.moods import mood_range
 from mouse.animation.motion import EAR_TURN, SQUASH, STILL, Look, Motion, Pose, extreme_brows, extreme_poses
 from mouse.core.placing import corner_matrix, flat_matrix
-from mouse.core.project import Part, Project, object_box
+from mouse.core.project import SHAPE_RATIOS, Framing, Part, Project, object_box
 from mouse.lipsync.timeline import SHAPES
 from mouse.render.face_set import Drawing, FaceSet, Layer, find_face_set
 
 SHADOW_COLOUR = "#2A1608"
 MARGIN = 0.02  # clear space around the object and its movement
-SHAPE_RATIOS = {"fit": None, "9:16": (9, 16), "1:1": (1, 1), "16:9": (16, 9)}
 EAR_ROOT = 50  # ears turn around their base, this far below their middle
 CORNER_STEPS = 4  # mouth corners move in quarter units, so bent mouths can be reused
 _SMOOTH = skia.SamplingOptions(skia.FilterMode.kLinear)
-
-
-@dataclass(frozen=True)
-class Framing:
-    """Where the object sits in the video frame."""
-
-    shape: str = "fit"
-    zoom: float = 1.0  # 1 fills the frame as far as nothing is cut off
-    shift_x: float = 0.0  # fractions of the frame
-    shift_y: float = 0.0
 
 
 def _colour(text: str, opacity: float = 1) -> int:
@@ -152,6 +141,14 @@ def frame_size(area: skia.Rect, shape: str, quality: int) -> tuple[int, int]:
     return tuple(max(2, 2 * round(min(side * scale, longest) / 2)) for side in ratio)
 
 
+def frame_matrix(area: skia.Rect, width: int, height: int, framing: Framing) -> tuple[skia.Matrix, float]:
+    """From photo pixels to a frame of this size, and how much bigger that makes them."""
+    scale = min(width / area.width(), height / area.height()) * framing.zoom
+    matrix = skia.Matrix.Translate(width * (0.5 + framing.shift_x), height * (0.5 + framing.shift_y))
+    matrix.preScale(scale, scale).preTranslate(-area.centerX(), -area.centerY())
+    return matrix, scale
+
+
 class ObjectPicture:
     """The cut-out, ready to draw, with colour already multiplied by alpha."""
 
@@ -263,10 +260,8 @@ class Renderer:
         self.project = project
         self.area = movement_box(project)
         self.width, self.height = frame_size(self.area, framing.shape, quality)
-        self.scale = min(self.width / self.area.width(), self.height / self.area.height()) * framing.zoom
+        self._to_frame, self.scale = frame_matrix(self.area, self.width, self.height, framing)
         self.motion = Motion(project)
-        self._to_frame = skia.Matrix.Translate(self.width * (0.5 + framing.shift_x), self.height * (0.5 + framing.shift_y))
-        self._to_frame.preScale(self.scale, self.scale).preTranslate(-self.area.centerX(), -self.area.centerY())
         picture = ObjectPicture(project.rgb, project.mask, [self.scale])
         self.scene = Scene(picture, project.parts, project.face_set, Movement.of(project))
         self._surface = skia.Surface.MakeRasterN32Premul(self.width, self.height)
