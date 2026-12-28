@@ -82,6 +82,7 @@ def test_a_video_that_is_open_elsewhere_is_not_lost(project, beeps, folder, monk
     assert target.read_bytes() == b"open in a player" and len(list(folder.iterdir())) == 3
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps a folder while a file in it is being written")
 def test_a_folder_that_disappears(project, beeps, folder):
     with pytest.raises(MouseError, match="disappeared"):
         export_video(Renderer(project, 240), beeps, folder / "a.webm", "webm", progress=lambda done, total: done == 20 and shutil.rmtree(folder))

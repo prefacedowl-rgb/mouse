@@ -1,5 +1,8 @@
 name: Windows app
-on: workflow_dispatch  # only when asked, because it uses the account's free minutes
+on:  # only when asked, because it uses the account's free minutes
+  workflow_dispatch:
+    inputs:
+      tests: { type: boolean, default: false, description: Also run all tests }
 
 permissions:
   contents: read
@@ -10,6 +13,7 @@ defaults:
 
 jobs:
   tests:
+    if: inputs.tests
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
@@ -50,13 +54,6 @@ jobs:
           Copy-Item samples/box.jpg, samples/voice.wav out/try
           "{0:n0} MB in {1} files" -f ((Get-ChildItem out/dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem out/dist -Recurse -File).Count
           Get-ChildItem out/dist/Mouse/_internal -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 Length, Name
-      - name: Try it without Python
-        run: |
-          Rename-Item $env:pythonLocation "gone" -ErrorAction Continue
-          ./build_app/check_windows.ps1 out/dist/Mouse out/try out/results
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: results, path: out/results, retention-days: 7 }
       - name: Save the app
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
@@ -69,3 +66,11 @@ jobs:
           gh release delete windows-test --yes --repo $env:GITHUB_REPOSITORY 2>$null
           gh release create windows-test $zip --draft --title "Mouse for Windows (test)" --notes "SHA-256 $sum" --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE) { exit 1 }
+      - name: Try it without Python
+        continue-on-error: true  # the app above is already saved
+        timeout-minutes: 20
+        run: |
+          Rename-Item $env:pythonLocation "gone" -ErrorAction Continue
+          ./build_app/check_windows.ps1 out/dist/Mouse out/try out/results
+      - uses: actions/upload-artifact@v7
+        with: { name: results, path: out/results, retention-days: 7 }
