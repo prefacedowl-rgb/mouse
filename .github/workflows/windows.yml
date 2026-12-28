@@ -1,0 +1,71 @@
+name: Windows app
+on: workflow_dispatch  # only when asked, because it uses the account's free minutes
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
+    env:
+      MOUSE_TEST_HALF: ${{ matrix.half }}
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - uses: actions/cache@v6
+        with: { path: out/downloads, key: programs-${{ hashFiles('build_app/get_parts.py') }} }
+      - run: pip install -r requirements-dev.txt
+      - run: python build_app/get_parts.py programs
+      - run: python -m pytest -q --durations=8
+
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write  # to save the finished app as a draft release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.11", cache: pip }
+      - uses: actions/cache@v6
+        with: { path: "out/downloads\nassets/models", key: "parts-${{ hashFiles('build_app/get_parts.py') }}" }
+      - run: pip install -r requirements-dev.txt
+      - run: python build_app/get_parts.py
+      - name: Build
+        run: |
+          python -m PyInstaller --noconfirm --distpath out/dist --workpath out/build build_app/mouse.spec
+          if ($LASTEXITCODE) { exit 1 }
+          python build_app/make_test_project.py out/try/test.mouse
+          Copy-Item samples/box.jpg, samples/voice.wav out/try
+          "{0:n0} MB in {1} files" -f ((Get-ChildItem out/dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem out/dist -Recurse -File).Count
+          Get-ChildItem out/dist/Mouse/_internal -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 Length, Name
+      - name: Try it without Python
+        run: |
+          Rename-Item $env:pythonLocation "gone" -ErrorAction Continue
+          ./build_app/check_windows.ps1 out/dist/Mouse out/try out/results
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: results, path: out/results, retention-days: 7 }
+      - name: Save the app
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $zip = "Mouse-Windows.zip"
+          Set-Location out/dist
+          7z a -tzip -mx=5 "../$zip" Mouse | Select-Object -Last 3
+          Set-Location ..
+          $sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "{0:n0} MB, SHA-256 {1}" -f ((Get-Item $zip).Length / 1MB), $sum
+          gh release delete windows-test --yes --repo $env:GITHUB_REPOSITORY 2>$null
+          gh release create windows-test $zip --draft --title "Mouse for Windows (test)" --notes "SHA-256 $sum" --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE) { exit 1 }

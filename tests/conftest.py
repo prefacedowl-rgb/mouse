@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,21 @@ def pytest_collection_modifyitems(items):
     half = os.environ.get("MOUSE_TEST_HALF")
     if half:
         items[:] = items[int(half) :: 2]
+
+
+def peak_memory() -> int:
+    """The most memory this program has used so far."""
+    if sys.platform != "win32":
+        import resource
+
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    import ctypes
+
+    counters = (ctypes.c_size_t * 9)()  # PROCESS_MEMORY_COUNTERS: two 32-bit numbers, then PeakWorkingSetSize
+    current = ctypes.windll.kernel32.GetCurrentProcess
+    current.restype = ctypes.c_void_p
+    ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(current()), counters, ctypes.sizeof(counters))
+    return counters[1]
 
 
 @pytest.fixture(autouse=True)

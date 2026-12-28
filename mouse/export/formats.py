@@ -53,7 +53,7 @@ GRAPHICS_CARD = {"h264_nvenc": "NVIDIA graphics card", "h264_qsv": "Intel graphi
 def h264_candidates(graphics_card: bool = True) -> list[str]:
     """The quickest first."""
     if sys.platform == "win32":
-        found = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"]
+        found = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libopenh264"]  # some editions of Windows have no h264_mf
     else:
         found = ["h264_videotoolbox", "h264_videotoolbox:software"]
     return [encoder for encoder in found if graphics_card or encoder not in GRAPHICS_CARD]

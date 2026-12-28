@@ -184,6 +184,8 @@ def _save(options: argparse.Namespace, renderer: Renderer, target: Path) -> None
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # a Windows console may not know every letter of a file name
     try:
         run(_arguments().parse_args())
         return 0
