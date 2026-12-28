@@ -74,6 +74,10 @@ def _arguments() -> argparse.ArgumentParser:
     return parser
 
 
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 def _show(label: str, part: float) -> None:
     end = "\n" if part >= 1 else ""
     print(f"\r{label} {part:4.0%}", end=end, flush=True)
@@ -100,7 +104,11 @@ def run(options: argparse.Namespace) -> None:
         pitch = measure_pitch(wav)
         if loudness.is_silent:
             print("Note: this recording is silent, so the mouth will stay still.")
-        mouth = find_mouth_shapes(wav, options.language, lambda part: _show("Finding mouth shapes", part))
+        lipsync = find_mouth_shapes(wav, options.language, lambda part: _show("Finding mouth shapes", part))
+    for start, end in lipsync.guessed:
+        print(f"Note: lip sync failed from {_clock(start)} to {_clock(end)}, so the mouth follows loudness there. "
+              "Run it again to retry just that part.")  # fmt: skip
+    mouth = lipsync.mouth
     parts = default_face(mask, options.face_at, options.face_size)
     moods = _moods(options.moods, mouth.length / mouth.rate) if options.moods else ()
     project = Project(rgb, mask, parts, mouth, loudness, pitch, moods, options.face, sliders["blink"] / 100,

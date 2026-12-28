@@ -9,7 +9,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | Cut out the object (BiRefNet lite) | Done |
 | Transparent video from the command line, with lip sync (includes M1) | Done |
 | M2: blinks, glances, eyebrows, ears, moods | Done |
-| M3: long recordings (splitting, one-hour tests) | In progress |
+| M3: long recordings (splitting, one-hour tests) | Done |
 | App window, Cut Out screen, Face Editor, timeline, export screens | Not started |
 
 ## Set up (Mac)
@@ -36,6 +36,26 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
 
 Some video players show transparency as black. That is normal.
 
+## Long recordings
+
+Recordings over 75 seconds are split at quiet moments and worked on side by
+side. Finished parts are saved, so a cancelled run carries on where it stopped.
+Make a long test recording by repeating a short one (60 is minutes):
+
+    .venv/bin/python tools/make_long_audio.py samples/voice.wav 60 out/hour.wav
+
+Measured with one hour of speech, 1080p, on the development Mac (10 cores):
+
+| Step | Time | Mouse's memory | Helper program's memory |
+|---|---|---|---|
+| Lip sync (English) | 17 min | up to 105 MB | up to 1.5 GB (nine at once) |
+| Green screen MP4, 3.9 GB | 23 min | 65-81 MB | 51-65 MB |
+| Transparent WebM, 2.1 GB | 32 min | 74-91 MB | 238-252 MB |
+
+Five minutes as MOV took 3.5 minutes and 6.3 GB, so an hour needs about 75 GB.
+The two one-hour videos were made at the same time. The memory figures are samples from the
+export itself; cutting out a new photo briefly needs 9-10 GB.
+
 ## Try the cut-out
 
     .venv/bin/python tools/compare_cutouts.py samples/*.jpg
@@ -44,4 +64,4 @@ The see-through pictures appear in `out/cutouts/`.
 
 ## Run the tests
 
-    .venv/bin/python -m pytest
+    tools/run_tests.sh

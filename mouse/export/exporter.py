@@ -2,6 +2,7 @@
 
 import math
 import os
+import queue
 import shutil
 import subprocess
 import tempfile
@@ -12,7 +13,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import skia
 
 from mouse.audio.convert import STEADY_CLOCK
 from mouse.core.errors import Cancelled, MouseError
@@ -41,24 +41,22 @@ def spread_edge_colours(premultiplied: np.ndarray, straight: np.ndarray) -> np.n
     They stay fully see-through. Without this, video compression mixes black
     into the object's edge and leaves a dark line.
     """
-    near = cv2.blur(premultiplied, (17, 17))
-    ring = (straight[..., 3] == 0) & (near[..., 3] > 0)
-    values = near[ring].astype(np.uint16)
-    strength = values[:, 3:]
-    straight[ring, :3] = np.minimum(255, (values[:, :3] * 255 + strength // 2) // strength).astype(np.uint8)
-    return straight
+    height, width = straight.shape[:2]
+    # A quarter-size sample is exact enough for pixels nobody sees, and much faster.
+    small = cv2.resize(premultiplied, (max(1, width // 4), max(1, height // 4)), interpolation=cv2.INTER_NEAREST)
+    small = cv2.blur(small, (5, 5)).astype(np.float32)
+    colours = np.minimum(small * (255 / np.maximum(small[..., 3:], 1)), 255).astype(np.uint8)
+    colours[..., 3] = 0
+    nearby = cv2.resize(colours, (width, height), interpolation=cv2.INTER_NEAREST)
+    empty = cv2.compare(cv2.extractChannel(straight, 3), 0, cv2.CMP_EQ)
+    return cv2.copyTo(nearby, empty, straight)
 
 
 def video_frame(renderer: Renderer, seconds: float, kind: VideoFormat, key: str) -> np.ndarray:
     if kind.transparent:
-        surface_pixels = renderer.premultiplied(seconds)
-        return spread_edge_colours(surface_pixels, renderer.read_straight())
-    surface = renderer.draw(seconds)
-    flat = np.empty((renderer.height, renderer.width, 4), np.uint8)
-    flat[:] = (*KEY_COLOURS[key], 255)
-    canvas = skia.Surface(flat, skia.ColorType.kRGBA_8888_ColorType, skia.AlphaType.kPremul_AlphaType).getCanvas()
-    canvas.drawImage(surface.makeImageSnapshot(), 0, 0)
-    return flat
+        premultiplied = renderer.premultiplied(seconds)
+        return spread_edge_colours(premultiplied, renderer.read_straight())
+    return renderer.on_colour(seconds, KEY_COLOURS[key])
 
 
 def export_video(
@@ -94,6 +92,45 @@ def export_video(
     raise MouseError("The video could not be made. Try again, or choose another format.") from problem
 
 
+class _Sender:
+    """Hands frames to FFmpeg on another thread, so the next one can be drawn meanwhile.
+
+    At most QUEUE frames wait, which keeps memory flat for any video length.
+    """
+
+    QUEUE = 3
+
+    def __init__(self, pipe):
+        self._pipe = pipe
+        self._frames: queue.Queue[np.ndarray | None] = queue.Queue(self.QUEUE)
+        self._problem: OSError | None = None
+        self._thread = threading.Thread(target=self._work, daemon=True)
+
+    def _work(self) -> None:
+        # Keeps emptying the queue after a problem, so send() can never get stuck.
+        while (frame := self._frames.get()) is not None:
+            if self._problem is None:
+                try:
+                    self._pipe.write(frame.data)
+                except (OSError, ValueError) as error:
+                    self._problem = error if isinstance(error, OSError) else BrokenPipeError()
+
+    def send(self, frame: np.ndarray) -> None:
+        if self._problem is not None:
+            raise self._problem
+        self._frames.put(frame)
+
+    def __enter__(self) -> "_Sender":
+        self._thread.start()
+        return self
+
+    def __exit__(self, kind, error, trace) -> None:
+        self._frames.put(None)
+        self._thread.join()
+        if kind is None and self._problem is not None:
+            raise self._problem
+
+
 def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cancel) -> None:
     """Without `audio`, only the picture is encoded (used for size estimates)."""
     size = f"{renderer.width}x{renderer.height}"
@@ -107,11 +144,12 @@ def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cance
     process = start(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     errors = ErrorReader(process)
     try:
-        for done, number in enumerate(frames):
-            if cancel.is_set():
-                raise Cancelled
-            process.stdin.write(video_frame(renderer, number / FPS, kind, key).data)
-            progress(done + 1, len(frames))
+        with _Sender(process.stdin) as sender:
+            for done, number in enumerate(frames):
+                if cancel.is_set():
+                    raise Cancelled
+                sender.send(video_frame(renderer, number / FPS, kind, key))
+                progress(done + 1, len(frames))
         process.stdin.close()
         while True:
             try:
@@ -133,25 +171,34 @@ def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cance
             pass
 
 
+SETTLING = 20 * FPS  # H.264 encoders start low and need up to 15 seconds to reach their normal rate
+
+
 def estimate_size(renderer: Renderer, format_key: str, key_colour: str = "green") -> int:
-    """Expected file size in bytes, from encoding three short sections of this project."""
+    """Expected file size in bytes, from encoding short sections of this project."""
     kind = FORMATS[format_key]
     encoder = working_encoders(kind)[0]
     total = frame_count(renderer)
-    # H.264 needs about two seconds to settle at its normal rate.
-    section = FPS * 2 if format_key == "mp4" else 20
-    first, rest = [], []
-    with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
-        for part in (0.15, 0.5, 0.85):
-            begin = max(0, min(total - section, int(total * part)))
+
+    def sizes(begin: int, count: int) -> list[int]:
+        with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
             sample = Path(folder) / f"sample{kind.suffix}"
-            _encode(renderer, None, sample, kind, encoder, key_colour, range(begin, min(total, begin + section)),
+            _encode(renderer, None, sample, kind, encoder, key_colour, range(begin, min(total, begin + count)),
                     lambda done, count: None, threading.Event())  # fmt: skip
-            sizes = _packet_sizes(sample)
-            first.append(sizes[0])
-            rest += sizes[1:] or sizes
-    whole_pictures = {"mov": total, "webm": math.ceil(total / (FPS * 5)), "mp4": math.ceil(total / (FPS * 2))}[format_key]
-    video = whole_pictures * sum(first) / len(first) + (total - whole_pictures) * sum(rest) / len(rest)
+            return _packet_sizes(sample)
+
+    if format_key == "mp4":
+        found = sizes(0, SETTLING)
+        settled = found[-4 * FPS :]  # two whole groups of pictures
+        video = sum(found) + (total - len(found)) * sum(settled) / len(settled)
+    else:
+        first, rest = [], []
+        for part in (0.15, 0.5, 0.85):
+            found = sizes(max(0, min(total - 20, int(total * part))), 20)
+            first.append(found[0])
+            rest += found[1:] or found
+        whole_pictures = total if format_key == "mov" else math.ceil(total / (FPS * 5))
+        video = whole_pictures * sum(first) / len(first) + (total - whole_pictures) * sum(rest) / len(rest)
     sound_per_second = {"mov": 192_000, "webm": 20_000, "mp4": 24_000}[format_key]
     return int(video + sound_per_second * total / FPS)
 

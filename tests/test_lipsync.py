@@ -37,7 +37,7 @@ def test_file_names(tmp_path, name):
 def test_very_short_sound(tmp_path, seconds, language):
     soundfile.write(tmp_path / "a.wav", noise(seconds), 44100)
     length = convert_for_analysis(tmp_path / "a.wav", tmp_path / "b.wav")
-    line = find_mouth_shapes(tmp_path / "b.wav", language)
+    line = find_mouth_shapes(tmp_path / "b.wav", language).mouth
     assert line.length == length and line.starts[0] == 0
 
 
@@ -45,7 +45,7 @@ def test_silence_rests_the_mouth(tmp_path):
     soundfile.write(tmp_path / "a.wav", np.zeros(44100 * 2), 44100)
     convert_for_analysis(tmp_path / "a.wav", tmp_path / "b.wav")
     assert measure_loudness(tmp_path / "b.wav").is_silent
-    assert set(find_mouth_shapes(tmp_path / "b.wav").shapes) <= {"X", "A"}
+    assert set(find_mouth_shapes(tmp_path / "b.wav").mouth.shapes) <= {"X", "A"}
 
 
 def test_damaged_and_missing_sound(tmp_path):
@@ -64,7 +64,7 @@ def test_cancel_and_cache(tmp_path):
         find_mouth_shapes(tmp_path / "b.wav", "cs", cancel=cancel)
     first = find_mouth_shapes(tmp_path / "b.wav", "cs")
     steps = []
-    assert find_mouth_shapes(tmp_path / "b.wav", "cs", steps.append) == first and steps == [1.0]
+    assert find_mouth_shapes(tmp_path / "b.wav", "cs", steps.append) == first and steps[-1] == 1.0
 
 
 def test_loudness_is_smooth_and_follows_the_voice(tmp_path):

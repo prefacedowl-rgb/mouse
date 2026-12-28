@@ -26,9 +26,15 @@ class MouthTimeline:
 
     @classmethod
     def from_cues(cls, cues: Iterable[tuple[float, str]], length: int, rate: int) -> "MouthTimeline":
+        """From (seconds, shape) pairs."""
+        return cls.from_samples(((round(seconds * rate), shape) for seconds, shape in cues), length, rate)
+
+    @classmethod
+    def from_samples(cls, cues: Iterable[tuple[int, str]], length: int, rate: int) -> "MouthTimeline":
+        """From (sample number, shape) pairs, in order."""
         starts, shapes = [0], [REST]
-        for seconds, shape in cues:
-            start = max(0, round(seconds * rate))
+        for sample, shape in cues:
+            start = max(0, sample)
             if start >= length:
                 break
             if start <= starts[-1]:

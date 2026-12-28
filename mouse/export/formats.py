@@ -38,8 +38,8 @@ def video_options(kind: VideoFormat, encoder: str, width: int, height: int, fps:
     if encoder == "prores_ks":
         return ["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-alpha_bits", "16"]
     if encoder == "libvpx-vp9":
-        return ["-c:v", "libvpx-vp9", "-crf", "20", "-b:v", "0", "-g", str(fps * 5), "-deadline", "good",
-                "-cpu-used", "4", "-row-mt", "1", "-tile-columns", "2", "-auto-alt-ref", "0"]  # fmt: skip
+        return ["-c:v", "libvpx-vp9", "-crf", "20", "-b:v", "0", "-g", str(fps * 5), "-deadline", "realtime",
+                "-cpu-used", "5", "-row-mt", "1", "-tile-columns", "2", "-auto-alt-ref", "0"]  # fmt: skip
     bitrate = str(int(width * height * fps * 0.2))
     options = ["-c:v", encoder.split(":")[0], "-b:v", bitrate, "-g", str(fps * 2)]
     if encoder == "h264_videotoolbox:software":

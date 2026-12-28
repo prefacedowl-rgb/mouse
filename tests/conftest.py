@@ -24,6 +24,10 @@ def own_cache(tmp_path, monkeypatch):
 
 @pytest.fixture
 def project():
+    return make_project()
+
+
+def make_project() -> Project:
     """An orange square whose ears reach past it, opening its mouth during SPEAKING."""
     mask = np.zeros((500, 600), np.uint8)
     mask[100:400, 150:450] = 255

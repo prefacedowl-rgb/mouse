@@ -140,6 +140,7 @@ class Renderer:
         self._box = object_box(project.mask)
         self._object, self._object_scale = self._prepare_object()
         self._surface = skia.Surface.MakeRasterN32Premul(self.width, self.height)
+        self._over_edge = [self._reaches_past_object(part) for part in project.parts]
 
     def _prepare_object(self) -> tuple[skia.Image, tuple[float, float]]:
         """The cut-out at its final size, with colour already multiplied by alpha."""
@@ -154,6 +155,13 @@ class Renderer:
         pixels = np.pad(np.rint(pixels).astype(np.uint8), ((1, 1), (1, 1), (0, 0)))
         image = skia.Image.fromarray(pixels, skia.ColorType.kRGBA_8888_ColorType, skia.AlphaType.kPremul_AlphaType)
         return image, ((right - left) / size[0], (bottom - top) / size[1])
+
+    def _reaches_past_object(self, part: Part) -> bool:
+        height, width = self.project.mask.shape
+        box = part_matrix(part, width, height).mapRect(_reach(self.project, self.face, part)).makeOutset(2, 2).roundOut()
+        if box.left() < 0 or box.top() < 0 or box.right() > width or box.bottom() > height:
+            return True
+        return bool(self.project.mask[box.top() : box.bottom(), box.left() : box.right()].min() < 255)
 
     def _drawing(self, kind: str, look: Look) -> Drawing:
         if kind != "lips":
@@ -183,10 +191,16 @@ class Renderer:
         ]
         for part, matrix, drawing in placed:
             self._draw_shadow(canvas, part, matrix, drawing)
-        for part, matrix, drawing in placed:
-            self._draw_part(canvas, part, matrix, drawing, look)
+        for (part, matrix, drawing), over_edge in zip(placed, self._over_edge):
+            self._draw_part(canvas, part, matrix, drawing, look, over_edge)
         canvas.restore()
         return self._surface
+
+    def on_colour(self, seconds: float, rgb: tuple[int, int, int]) -> np.ndarray:
+        """The frame on a flat background, as solid RGBA."""
+        surface = self.draw(seconds)
+        surface.getCanvas().drawColor(skia.ColorSetRGB(*rgb), skia.BlendMode.kDstOver)
+        return self._read(surface, skia.AlphaType.kPremul_AlphaType)
 
     def premultiplied(self, seconds: float) -> np.ndarray:
         return self._read(self.draw(seconds), skia.AlphaType.kPremul_AlphaType)
@@ -222,15 +236,18 @@ class Renderer:
         canvas.drawPath(drawing.shadow.path, paint)
         canvas.restore()
 
-    def _draw_part(self, canvas: skia.Canvas, part: Part, matrix: skia.Matrix, drawing: Drawing, look: Look) -> None:
+    def _draw_part(
+        self, canvas: skia.Canvas, part: Part, matrix: skia.Matrix, drawing: Drawing, look: Look, over_edge: bool
+    ) -> None:
         tint = part.colour or self.face.tints[part.kind]
         # "Blend with photo" lets the object show through. Where a part reaches past
         # the object there is nothing to show, so a second pass keeps it solid there.
         passes = [(1 - part.blend * 0.55, skia.BlendMode.kSrcOver)]
-        if part.blend > 0:
+        if part.blend > 0 and over_edge:
             passes.append((1.0, skia.BlendMode.kDstOver))
+        area = matrix.mapRect(drawing.bounds()).makeOutset(4, 4)
         for opacity, mode in passes:
-            canvas.saveLayer(None, skia.Paint(Alphaf=opacity, BlendMode=mode))
+            canvas.saveLayer(area, skia.Paint(Alphaf=opacity, BlendMode=mode))
             canvas.concat(matrix)
             for layer in drawing.layers:
                 if not layer.over_lid:

@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 import threading
 from dataclasses import replace
 
@@ -100,3 +102,26 @@ def test_size_estimate(project, beeps, tmp_path, kind):
 def test_key_colour_is_unlike_the_object(colour, never):
     frame = np.full((50, 50, 4), (*colour, 255), np.uint8)
     assert suggest_key_colour(frame) != never
+
+
+@pytest.mark.parametrize("kind", ["webm", "mp4"])
+def test_memory_stays_flat(project, beeps, kind, tmp_path):
+    """Peak memory after 1500 frames is the same as after 300."""
+    script = """
+import resource, sys
+from pathlib import Path
+import mouse.export.exporter as exporter
+from mouse.render.renderer import Renderer
+from conftest import make_project
+exporter.frame_count = lambda renderer: 1500
+peaks = {}
+def note(done, total):
+    if done in (300, 1500):
+        peaks[done] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+exporter.export_video(Renderer(make_project(), 240), Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], progress=note)
+print(peaks[1500] / peaks[300])
+"""
+    out = subprocess.run([sys.executable, "-c", script, beeps, tmp_path / f"a.{kind}", kind],
+                         capture_output=True, text=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})  # fmt: skip
+    assert out.returncode == 0, out.stderr
+    assert float(out.stdout) < 1.05
