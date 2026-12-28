@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from mouse.core.document import Document  # noqa: E402
+from mouse.core.project import default_face  # noqa: E402
 from mouse.core.project_file import save_project  # noqa: E402
 
 target = Path(sys.argv[1])
@@ -25,5 +26,6 @@ with tempfile.TemporaryDirectory() as folder:
     height, width = mask.shape
     cv2.ellipse(mask, (width // 2, height // 2), (width // 3, height // 3), 0, 0, 360, 255, -1, cv2.LINE_AA)
     document.set_masks(mask, mask.copy())
+    document.update(parts=default_face(mask))
     save_project(document, target)
     document.close()

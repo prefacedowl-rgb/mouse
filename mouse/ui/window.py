@@ -89,7 +89,12 @@ class Window(QWidget):
         self._lock: QLockFile | None = None
         self._busy: Task | None = None  # opening or saving
         self.setWindowTitle("Mouse")
-        self.setWindowFlags(self.windowFlags() | Qt.WindowType.ExpandedClientAreaHint | Qt.WindowType.NoTitleBarBackgroundHint)
+        hints = Qt.WindowType
+        flags = self.windowFlags() | hints.ExpandedClientAreaHint | hints.NoTitleBarBackgroundHint
+        if sys.platform == "win32":  # keep Windows' buttons, but not its icon and title, which would lie over the design's
+            flags |= hints.CustomizeWindowHint | hints.WindowSystemMenuHint | hints.WindowMinMaxButtonsHint | hints.WindowCloseButtonHint
+            flags &= ~hints.WindowTitleHint
+        self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
         self.setMinimumSize(1100, 700)
         self.title = TitleBar()

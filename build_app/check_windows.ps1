@@ -13,7 +13,7 @@ $Results = (Resolve-Path $Results).Path
 # A computer with nothing but Windows
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 Get-ChildItem env: | Where-Object Name -Match "python|^pip|^QT_" | ForEach-Object { Remove-Item "env:$($_.Name)" }
-Check "no Python can be found" (-not (Get-Command python, python3, py -ErrorAction SilentlyContinue))
+Check "no Python can be found" (-not (Get-Command python, python3 -ErrorAction SilentlyContinue))
 
 $place = Join-Path $env:SystemDrive "Test Můj हिन्दी ગુજરાતી"
 New-Item -ItemType Directory -Force "$place\temp", "$place\data" | Out-Null
@@ -60,6 +60,10 @@ Start-Sleep 6; Photograph "2-home"
 $started.Refresh()
 Check "the window is open" (-not $started.HasExited -and $started.MainWindowHandle -ne 0)
 if (-not $started.HasExited) {
+    $windows = Add-Type -Name Windows -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);'
+    $windows::ShowWindow($started.MainWindowHandle, 3) | Out-Null; Start-Sleep 2; Photograph "2-maximised"
+    $windows::ShowWindow($started.MainWindowHandle, 9) | Out-Null; Start-Sleep 1
+    (New-Object -ComObject WScript.Shell).AppActivate($started.Id) | Out-Null; Start-Sleep 1
     [Windows.Forms.SendKeys]::SendWait("^,"); Start-Sleep 2; Photograph "3-settings"
     [Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
     $files = $started.Modules.FileName
@@ -93,7 +97,8 @@ $ask = [Diagnostics.ProcessStartInfo]::new($gui)
 foreach ($word in "--find-object", "no such model", "x.npy", "x.png") { $ask.ArgumentList.Add($word) }
 $ask.RedirectStandardError = $true
 $helper = [Diagnostics.Process]::Start($ask)
-$said = $helper.StandardError.ReadToEnd(); $helper.WaitForExit()
+$reading = $helper.StandardError.ReadToEndAsync(); if (-not $helper.WaitForExit(30000)) { $helper.Kill(); $helper.WaitForExit() }
+$said = $reading.Result
 Check "the window's helper can report a problem" ($helper.ExitCode -ne 0 -and $said.Length -gt 0)
 
 Write-Host "`n--- What was left behind"

@@ -6,6 +6,7 @@ memory can't close Mouse itself.
 """
 
 import sys
+import traceback
 from pathlib import Path
 
 import cv2
@@ -23,6 +24,9 @@ def main(arguments: list[str]) -> int:
     except MouseError as error:
         sys.stderr.buffer.write(str(error).encode())
         return 3
+    except Exception:  # in the packaged Windows app, an error left alone opens a box, and Mouse would wait for it
+        sys.stderr.write(traceback.format_exc())
+        return 1
     Path(target).write_bytes(cv2.imencode(".png", mask)[1].tobytes())
     return 0
 
