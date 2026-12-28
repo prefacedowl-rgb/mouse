@@ -1,5 +1,9 @@
 """How high the voice is over time, compared with the speaker's usual pitch."""
 
+import os
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,11 +11,14 @@ import numpy as np
 import soundfile
 from scipy.ndimage import gaussian_filter1d
 
+from mouse.core.errors import Cancelled
+
 STEPS_PER_SECOND = 100
 LOWEST, HIGHEST = 70, 600  # Hz: deep men's voices to excited children's
 WINDOW_SECONDS = 0.04
 CLEAR = 0.55  # how regular the sound must be to count as a sung or spoken tone
 QUIETEST = 0.003
+BLOCK, WORKERS = 400, max(1, min(4, (os.cpu_count() or 2) - 1))  # small blocks fit in the processor's own memory
 WIDEST = 12.0  # semitones; bigger jumps are nearly always mistakes
 
 
@@ -20,19 +27,24 @@ class Pitch:
     semitones: np.ndarray  # above (+) or below (-) the usual pitch; 0 where there is no tone
 
 
-def measure_pitch(wav: Path, smooth_seconds: float = 0.08) -> Pitch:
-    with soundfile.SoundFile(wav) as sound:
+def measure_pitch(wav: Path, smooth_seconds: float = 0.08, cancel: threading.Event | None = None) -> Pitch:
+    with soundfile.SoundFile(wav) as sound, ThreadPoolExecutor(WORKERS) as pool:
         rate = sound.samplerate
         step, window = rate // STEPS_PER_SECOND, int(rate * WINDOW_SECONDS)
-        found = []
+        found, working = [], deque()
         carried = np.zeros(window // 2, np.float32)  # centres each window on its moment
-        for block in sound.blocks(blocksize=step * 3000, dtype="float32", always_2d=True):
+        for block in sound.blocks(blocksize=step * BLOCK, dtype="float32", always_2d=True):
             samples = np.concatenate([carried, block[:, 0]])
             count = max(0, (len(samples) - window) // step + 1)
             if count:
                 views = np.lib.stride_tricks.sliding_window_view(samples, window)[::step][:count]
-                found.append(_tones(views, rate))
+                working.append(pool.submit(_tones, views, rate))
+            if len(working) > 2 * WORKERS:  # so that memory stays the same however long the recording is
+                found.append(working.popleft().result())
+            if cancel is not None and cancel.is_set():
+                raise Cancelled
             carried = samples[count * step :]
+        found += [task.result() for task in working]
         total = -(-sound.frames // step)
     hertz = np.concatenate(found) if found else np.zeros(0)
     hertz = np.pad(hertz, (0, max(0, total - len(hertz))))[:total]

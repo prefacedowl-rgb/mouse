@@ -27,6 +27,8 @@ def _format(rate: int, channels: int, kind: QAudioFormat.SampleFormat) -> QAudio
 class ExcerptSound(QObject):
     """If there are no speakers, time still runs, without sound."""
 
+    _has_sent_all = True
+
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._sink: QAudioSink | None = None
@@ -70,7 +72,7 @@ class ExcerptSound(QObject):
         heard = self._sink.processedUSecs() / 1e6
         if heard != self._heard:
             self._heard, self._since = heard, now
-        ended = self._sink.state() in (QtAudio.State.IdleState, QtAudio.State.StoppedState)
+        ended = self._has_sent_all and self._sink.state() in (QtAudio.State.IdleState, QtAudio.State.StoppedState)
         if self._heard == 0 and not ended:
             return 0.0
         return min(self._heard + min(now - self._since, 10.0 if ended else 0.05), self.length)

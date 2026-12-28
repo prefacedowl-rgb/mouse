@@ -33,8 +33,9 @@ class FaceCanvas(ZoomCanvas):
     touched = Signal()  # the stage was pressed
     colour_picked = Signal(str)  # or nothing, if picking was stopped
 
-    def __init__(self):
-        super().__init__("Face on the object")
+    def __init__(self, name: str = "Face on the object"):
+        super().__init__(name)
+        self.rgb: np.ndarray | None = None
         self.editor: FaceEditor | None = None
         self.face_set = "paper"
         self.motion: Motion | None = None  # while the voice is being tested
@@ -61,7 +62,7 @@ class FaceCanvas(ZoomCanvas):
         self._nudging, self._nudged = False, QPointF()
 
     def show_face(self, editor: FaceEditor, picture: ObjectPicture, rgb: np.ndarray) -> None:
-        self.editor, self._rgb = editor, rgb
+        self.editor, self.rgb = editor, rgb
         height, width = picture.mask.shape
         self.photo_size = width, height
         self._scene = Scene(picture, editor.parts)
@@ -398,7 +399,7 @@ class FaceCanvas(ZoomCanvas):
         x, y, (width, height) = int(point.x()), int(point.y()), self.photo_size
         if not (0 <= x < width and 0 <= y < height) or self._scene.picture.mask[y, x] < 128:
             return None
-        r, g, b = self._rgb[max(0, y - 2) : y + 3, max(0, x - 2) : x + 3].reshape(-1, 3).mean(axis=0).round().astype(int)
+        r, g, b = self.rgb[max(0, y - 2) : y + 3, max(0, x - 2) : x + 3].reshape(-1, 3).mean(axis=0).round().astype(int)
         return f"#{r:02X}{g:02X}{b:02X}"
 
     # Small signs of life

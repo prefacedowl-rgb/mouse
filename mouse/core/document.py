@@ -19,6 +19,7 @@ from mouse.animation.moods import MoodSpan
 from mouse.core.errors import MouseError
 from mouse.core.photo import Photo, load_photo
 from mouse.core.project import Part
+from mouse.lipsync.timeline import MouthFix
 
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 VOICE_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
@@ -51,6 +52,7 @@ class Content:
     parts: tuple[Part, ...] | None = None  # None until the face has been placed
     face_set: str = "paper"
     moods: tuple[MoodSpan, ...] = ()
+    mouth_fixes: tuple[MouthFix, ...] = ()  # in samples of the 16 kHz sound
     blinking: float = 0.5
     brow_movement: float = 0.5
     ear_wiggle: float = 0.5
@@ -115,6 +117,13 @@ class Document:
     def copy_voice(self, source: Path) -> Media:
         """Copy a recording in without using it yet, so that this can run in the background."""
         return self._copy_in(source, "voice")
+
+    def use_voice(self, media: Media, seconds: float) -> None:
+        """Corrected mouths belong to the words of an older recording, so they go. Moods stay where they still fit."""
+        if media == self.content.voice:
+            return
+        moods = tuple(replace(m, end=min(m.end, seconds)) for m in self.content.moods if m.start < seconds)
+        self.update(voice=media, mouth_fixes=(), moods=moods)
 
     def photo(self) -> Photo:
         if self._photo is None:

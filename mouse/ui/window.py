@@ -28,6 +28,7 @@ from mouse.ui.face_editor import FaceScreen
 from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
 from mouse.ui.mac import hide_system_title
+from mouse.ui.moods import MoodsScreen
 from mouse.ui.widgets import Bar, FocusRing, Question, text
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,8 @@ class Window(QWidget):
         self.title = TitleBar()
         self.stack = QStackedWidget()
         self.home, self.photo, self.voice, self.cutout, self.face = Home(), AddPhoto(), AddVoice(), CutOut(), FaceScreen()
-        for screen in (self.home, self.photo, self.voice, self.cutout, self.face):
+        self.moods = MoodsScreen()
+        for screen in (self.home, self.photo, self.voice, self.cutout, self.face, self.moods):
             self.stack.addWidget(screen)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -114,7 +116,7 @@ class Window(QWidget):
         self.move(room.center() - QPoint(self.width() // 2, self.height() // 2))
 
     def _connect(self) -> None:
-        home, photo, voice, cutout, face = self.home, self.photo, self.voice, self.cutout, self.face
+        home, photo, voice, cutout, face, moods = self.home, self.photo, self.voice, self.cutout, self.face, self.moods
         home.new.connect(self.new_project)
         home.dropped.connect(self._dropped_on_home)
         home.open_file.connect(self.choose_project)
@@ -137,12 +139,16 @@ class Window(QWidget):
         voice.ready.connect(self._feed_voice)
         face.back.connect(self.close_project)
         face.edit_cutout.connect(lambda: self.show_screen(cutout))
-        face.next.connect(lambda: self.save(then=self.close_project))
-        for screen in (photo, voice, cutout, face):
+        face.next.connect(lambda: self.show_screen(moods))
+        face.heard.connect(self._feed_moods)
+        moods.back.connect(lambda: self.show_screen(face))
+        moods.next.connect(lambda: self.save(then=self.close_project))
+        for screen in (photo, voice, cutout, face, moods):
             screen.save.connect(lambda: self.save())
         voice.changed.connect(self._show_name)
         cutout.changed.connect(self._show_name)
         face.changed.connect(self._show_name)
+        moods.changed.connect(self._show_name)
 
     def _make_actions(self) -> None:
         """The Mac's menu bar. On Windows the same shortcuts work, and the design shows no menu."""
@@ -188,6 +194,9 @@ class Window(QWidget):
             run()
 
     def _zoom(self, factor: float | None) -> None:
+        if self.stack.currentWidget() is self.moods:
+            self.moods.timeline.zoom_by(factor)
+            return
         canvas = getattr(self.stack.currentWidget(), "canvas", None)
         if canvas is not None and canvas.photo_size:
             canvas.zoom_by(factor) if factor else canvas.fit()
@@ -215,6 +224,7 @@ class Window(QWidget):
             current.leave()
         self.stack.setCurrentWidget(screen)
         self._feed_face()
+        self._feed_moods()
         self._show_name()
 
     def _feed_face(self) -> None:
@@ -233,6 +243,16 @@ class Window(QWidget):
         if self.voice.current is not None:
             media, voice = self.voice.current
             self.face.use_voice(media, voice.wav)
+
+    def _feed_moods(self) -> None:
+        """Lip sync for the whole recording starts in the Face Editor, once its short piece is done, because it can take minutes."""
+        screen = self.stack.currentWidget()
+        if self.document is None or self.voice.current is None or screen not in (self.face, self.moods) or self.face.is_listening:
+            return
+        if screen is self.moods and self.face.placed:
+            self.moods.show_face(*self.face.placed)
+        media, voice = self.voice.current
+        self.moods.use_voice(media, voice)
 
     def show_home(self) -> None:
         self.home.show_projects([(path, self.settings.thumbnail(path)) for path in self.settings.recent])
@@ -259,11 +279,12 @@ class Window(QWidget):
         self.voice.show_document(document)
         self.cutout.show_document(document)
         self.face.show_document(document)
+        self.moods.show_document(document)
 
     def _drop_document(self) -> None:
         """Close the project and delete its working folder."""
         document, self.document = self.document, None
-        for screen in (self.voice, self.cutout, self.face):
+        for screen in (self.voice, self.cutout, self.face, self.moods):
             screen.show_document(None)
         if self._lock is not None:
             self._lock.unlock()
@@ -518,6 +539,7 @@ class Window(QWidget):
         self.voice.stage.show_photo(self.document.photo().rgb)
         self.cutout.show_document(self.document)
         self.face.show_document(self.document)
+        self.moods.show_document(self.document)
         self._show_name()
 
     def choose_voice(self) -> None:

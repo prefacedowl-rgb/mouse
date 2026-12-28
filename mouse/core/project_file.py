@@ -4,7 +4,7 @@ A .mouse file is a zip holding project.json, the photo, the recording, and the
 cut-out: the mask that was found, and the same mask after painting.
 Version 2 added the cut-out. Files without one still open, and the cut-out
 step then runs for them. Version 3 added four-corner tilt, opacity, and parts
-from different face sets.
+from different face sets. Version 4 added corrected mouth shapes.
 """
 
 import json
@@ -25,14 +25,16 @@ from mouse.core.document import FILE_NAME, PHOTO_TYPES, VOICE_TYPES, Content, Do
 from mouse.core.errors import MouseError
 from mouse.core.placing import can_be_drawn
 from mouse.core.project import Part, object_box
+from mouse.lipsync.timeline import MouthFix
 
-VERSION = 3
+VERSION = 4
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
 SLIDERS = ("blinking", "brow_movement", "ear_wiggle", "bounce")
 SPARE_BYTES = 50_000_000
 MOST_PARTS = 1000
+MOST_MOODS, MOST_FIXES = 20_000, 500_000
 
 
 class _Wrong(ValueError):
@@ -47,6 +49,7 @@ def content_to_json(content: Content) -> dict:
         "edges": asdict(content.edges),
         "face": {"set": content.face_set, "parts": None if content.parts is None else [asdict(part) for part in content.parts]},
         "moods": [asdict(mood) for mood in content.moods],
+        "mouth_fixes": [[fix.start, fix.end, fix.shape] for fix in content.mouth_fixes],
         "sliders": {name: getattr(content, name) for name in SLIDERS},
         "seed": content.seed,
     }
@@ -59,7 +62,6 @@ def content_from_json(data: dict) -> Content:
     seed = _get(data, "seed", int, 1)
     if seed < 0:
         raise _Wrong("seed")
-    moods = tuple(_mood(item) for item in _get(data, "moods", list, []))
     return Content(
         photo=_media(data.get("photo"), "photo", PHOTO_TYPES),
         voice=_media(data.get("voice"), "voice", VOICE_TYPES),
@@ -67,7 +69,8 @@ def content_from_json(data: dict) -> Content:
         edges=Edges(_number(edges, "smooth", 0, 0.2, 0), _number(edges, "feather", 0, 0.2, 0), _number(edges, "grow", -0.2, 0.2, 0)),
         parts=_parts(face.get("parts"), data.get("version", VERSION)),
         face_set=_text(_get(face, "set", str, "paper"), 100),
-        moods=moods,
+        moods=_moods(_get(data, "moods", list, [])),
+        mouth_fixes=_fixes(_get(data, "mouth_fixes", list, [])),
         seed=seed,
         **{name: _number(sliders, name, 0, 1, 0.5) for name in SLIDERS},
     )  # fmt: skip
@@ -141,6 +144,24 @@ def _corners(data) -> tuple[tuple[float, float], ...]:
 
 def _is_hex(text: str) -> bool:
     return all(c in "0123456789abcdefABCDEF" for c in text)
+
+
+def _moods(data: list) -> tuple[MoodSpan, ...]:
+    if len(data) > MOST_MOODS:
+        raise _Wrong("moods")
+    moods = sorted((_mood(item) for item in data), key=lambda mood: mood.start)
+    if any(a.end > b.start for a, b in zip(moods, moods[1:])):
+        raise _Wrong("moods overlap")
+    return tuple(moods)
+
+
+def _fixes(data: list) -> tuple[MouthFix, ...]:
+    if len(data) > MOST_FIXES or any(not isinstance(item, list) or [type(value) for value in item] != [int, int, str] for item in data):
+        raise _Wrong("mouth fixes")
+    fixes = sorted((MouthFix(*item) for item in data), key=lambda fix: fix.start)
+    if any(a.end > b.start for a, b in zip(fixes, fixes[1:])):
+        raise _Wrong("mouth fixes overlap")
+    return tuple(fixes)
 
 
 def _mood(data) -> MoodSpan:

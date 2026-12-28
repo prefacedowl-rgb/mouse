@@ -16,18 +16,21 @@ _running: set["Task"] = set()
 class Task(QObject):
     """Runs work(task) in the background. All signals arrive on the window's thread.
 
-    After stop(), neither `done` nor `failed` is sent.
+    After stop(), nothing more is sent.
     """
 
     done = Signal(object)
     failed = Signal(str)
+    progress = Signal(float)  # 0 to 1, if the work calls show_progress()
     _ended = Signal(object, object)
+    _went_on = Signal(float)
 
     def __init__(self, work: Callable[["Task"], object]):
         super().__init__()
         self._work = work
         self.cancel = threading.Event()
         self._ended.connect(self._report)
+        self._went_on.connect(self._report_progress)
 
     def start(self) -> "Task":
         _running.add(self)
@@ -36,6 +39,15 @@ class Task(QObject):
 
     def stop(self) -> None:
         self.cancel.set()
+
+    def show_progress(self, part: float) -> None:
+        """For the work to call, from its own thread."""
+        self._went_on.emit(part)
+
+    @Slot(float)
+    def _report_progress(self, part: float) -> None:
+        if not self.cancel.is_set():
+            self.progress.emit(part)
 
     def _run(self) -> None:
         result = problem = None

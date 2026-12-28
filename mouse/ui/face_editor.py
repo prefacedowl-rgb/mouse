@@ -37,6 +37,7 @@ PALETTE = {"#B9532F": "Terracotta", "#C8402F": "Brick red", "#2B2622": "Charcoal
 GROUPS = (("eye", "Eyes", 52, 40), ("ear", "Ears", 62, 50), ("lips", "Lips", 44, 32), ("brow", "Eyebrows", 36, 24))  # heights of box and art
 WHOLE_FACE, SOME_PARTS = "all", "some"
 FRAME_MS = 33
+UNDO_HINT, REDO_HINT = ("⌘Z", "⇧⌘Z") if sys.platform == "darwin" else ("Ctrl+Z", "Ctrl+Y")
 SLIDERS = (("size", "Size", SMALLEST, LARGEST, "%"), ("turn", "Turn", -180, 180, "°"), ("tilt", "Tilt up or down", -45, 45, "°"),
            ("lean", "Lean left or right", -45, 45, "°"), ("shadow", "Shadow", 0, 100, "%"), ("blend", "Blend with photo", 0, 100, "%"),
            ("opacity", "Opacity", 0, 100, "%"))  # fmt: skip
@@ -58,6 +59,7 @@ class FaceScreen(Screen):
     edit_cutout = Signal()
     save = Signal()
     changed = Signal()
+    heard = Signal()  # the piece for “Test the voice” is ready, or has failed
 
     def __init__(self):
         super().__init__()
@@ -75,9 +77,8 @@ class FaceScreen(Screen):
         self._frames.setInterval(FRAME_MS)
         self._frames.timeout.connect(self._show_frame)
 
-        mac = sys.platform == "darwin"
-        self.undo_button = Button("Undo", "undo", hint="⌘Z" if mac else "Ctrl+Z", on_click=self.undo)
-        self.redo_button = Button("Redo", "redo", hint="⇧⌘Z" if mac else "Ctrl+Y", on_click=self.redo)
+        self.undo_button = Button("Undo", "undo", hint=UNDO_HINT, on_click=self.undo)
+        self.redo_button = Button("Redo", "redo", hint=REDO_HINT, on_click=self.redo)
         self.mirror_button = Button("Mirror left/right", "mirror", on_click=self.mirror)
         self.mirror_button.setToolTip("Make the matching part look the same, or swap the whole face")
         self.reset_button = Button("Reset", "reset", on_click=self.reset)
@@ -88,7 +89,7 @@ class FaceScreen(Screen):
         self.zoom_text = Button("100%", name="Fit photo to window", on_click=lambda: self.canvas.fit())
         self.zoom_text.setMinimumWidth(56)
         self.zoom_in = Button(icon="plus", name="Zoom in", on_click=lambda: self.canvas.zoom_by(1.25))
-        self.next_button = Button("Save and finish", "next", "primary", icon_after=True, on_click=self.next.emit)
+        self.next_button = Button("Next: add moods", "next", "primary", icon_after=True, on_click=self.next.emit)
         toolbar = Toolbar(Button("Projects", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.mirror_button,
                           self.reset_button, self.cutout_button, self.save_button, "space", self.zoom_out, self.zoom_text, self.zoom_in,
                           self.next_button)  # fmt: skip
@@ -319,6 +320,15 @@ class FaceScreen(Screen):
             parts = tuple(replace(p, style=None) if p.style in strange else p for p in parts)
         return face_set, parts, missing
 
+    @property
+    def placed(self) -> tuple | None:
+        """The finished face, for the next screen: its editor, the object, the photo and the face set."""
+        return (self.editor, self._picture, self.canvas.rgb, self.canvas.face_set) if self.editor and self._picture else None
+
+    @property
+    def is_listening(self) -> bool:
+        return self._listening is not None
+
     # Changing the face
 
     def _change(self, change) -> None:
@@ -537,6 +547,7 @@ class FaceScreen(Screen):
         self._listening, self.test, self._problem = None, test, problem
         self._show_voice_state()
         self._show_state()
+        self.heard.emit()
 
     def _show_voice_state(self) -> None:
         voice = self._document.content.voice if self._document else None
@@ -572,8 +583,8 @@ class FaceScreen(Screen):
         content, test = self._document.content, self.test
         begin, end = test.excerpt.start, test.excerpt.start + test.excerpt.seconds
         moods = tuple(replace(m, start=max(0.0, m.start - begin), end=min(end, m.end) - begin) for m in content.moods if m.end > begin and m.start < end)
-        picture = self._picture
-        return Project(np.empty((0, 0, 3), np.uint8), picture.mask, self.editor.parts, test.mouth, test.excerpt.loudness, test.pitch, moods,
+        picture, mouth = self._picture, test.mouth.corrected(content.mouth_fixes, round(begin * test.mouth.rate))
+        return Project(np.empty((0, 0, 3), np.uint8), picture.mask, self.editor.parts, mouth, test.excerpt.loudness, test.pitch, moods,
                        self.canvas.face_set, content.blinking, content.brow_movement, content.ear_wiggle, content.bounce, content.seed)  # fmt: skip
 
     def _show_frame(self) -> None:

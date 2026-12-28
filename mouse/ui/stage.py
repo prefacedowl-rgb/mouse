@@ -150,7 +150,7 @@ class Screen(QWidget):
         self._column.setSpacing(0)
 
     def build(self, toolbar: QWidget, stage: QWidget, side: QWidget | None = None, bottom: QWidget | None = None,
-              left: QWidget | None = None) -> None:  # fmt: skip
+              left: QWidget | None = None, below: QWidget | None = None) -> None:  # fmt: skip
         self._column.addWidget(toolbar)
         row = QHBoxLayout()
         row.setSpacing(0)
@@ -165,6 +165,8 @@ class Screen(QWidget):
         if side is not None:
             row.addWidget(side)
         self._column.addLayout(row, 1)
+        if below is not None:
+            self._column.addWidget(below)
 
     undo: Callable[[], None] | None = None
     redo: Callable[[], None] | None = None

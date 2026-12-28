@@ -128,7 +128,7 @@ class AddVoice(Screen):
 
     def _use(self, result) -> None:
         media, voice = result
-        self._document.update(voice=media)
+        self._document.use_voice(media, voice.seconds)
         self.current = media, voice
         self.changed.emit()
         self._show_voice(media, voice)

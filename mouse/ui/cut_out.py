@@ -3,19 +3,21 @@
 import sys
 
 import numpy as np
-from PySide6.QtCore import QPointF, Signal
+from PySide6.QtCore import QPointF, QRectF, Signal
 
 from mouse.app.tasks import Task
 from mouse.core.document import Document, Edges
 from mouse.cutout.editor import CutoutEditor, finish
 from mouse.cutout.model import has_clear_object
-from mouse.cutout.service import find_mask, look_closer
+from mouse.cutout.service import find_mask, look_closer, look_inside
 from mouse.ui.cutout_canvas import BACKDROPS, CutoutCanvas, draw_backdrop
 from mouse.ui.stage import Card, Screen
 from mouse.ui.widgets import Button, Choice, Choices, Note, SidePanel, Slider, Tick, Toolbar, text
 
 EDGE_LIMIT = 0.02  # the strongest edge setting, as a fraction of the photo's shorter side
 NOTHING_FOUND = "No clear object was found in this photo. Paint over the object with the Keep brush, or go back and try another photo."
+DRAW_A_BOX = "Draw a box around the object you want."
+HOW_LONG = "This usually takes 20 seconds to a minute."
 NOTHING_KEPT = "Nothing is kept, so there is nothing to talk. Paint the object back with the Keep brush, or press Reset."
 
 
@@ -53,6 +55,9 @@ class CutOut(Screen):
         self.canvas.stroke_started.connect(self._stroke_started)
         self.canvas.stroke_moved.connect(self._stroke_moved)
         self.canvas.stroke_ended.connect(self._stroke_ended)
+        self.canvas.box_drawn.connect(self._box_drawn)
+        self.pick_button = Button("Pick the object", "box", "outline", on_click=self.pick_object)
+        self.pick_button.setToolTip("If the wrong thing was cut out, draw a box around the right one")
 
         self.brush = Choices({"keep": Choice("Keep", "brush"), "erase": Choice("Erase", "eraser")}, "Brush")
         self.brush.pick("erase")
@@ -73,7 +78,7 @@ class CutOut(Screen):
         self.note = Note()
         side = SidePanel()
         side.add(text("Cut out the object", 18, 700), text("Only what you keep will be in the video.", mute=True, wrap=True), spacing=6)
-        side.add(self.note)
+        side.add(self.pick_button, self.note, spacing=10)
         side.add(self.brush, self.size, self.softness, spacing=10)
         side.add(text("Edges", weight=700), self.smooth, self.feather, self.grow, spacing=8)
         side.add(text("Show it on", weight=700), self.backdrop, self.ghost, spacing=6)
@@ -113,7 +118,7 @@ class CutOut(Screen):
         if painted is not None:
             self._start(work, self._ready, "Opening your cut-out…", "This only takes a moment.")
             return
-        self._start(work, self._ready, "Finding the object…", "This usually takes 10 to 40 seconds. It happens on your computer, not online.")
+        self._start(work, self._ready, "Finding the object…", HOW_LONG + " It happens on your computer, not online.")
 
     def _start(self, work, done, title: str, message: str) -> None:
         self._task = Task(work)
@@ -299,7 +304,36 @@ class CutOut(Screen):
             return
         self._finish_sliders()
         rgb, painted = self.editor.rgb, self.editor.painted.copy()
-        self._start(lambda task: look_closer(rgb, painted, task.cancel), self._found_again, "Looking closer…", "This usually takes 10 to 40 seconds.")
+        self._start(lambda task: look_closer(rgb, painted, task.cancel), self._found_again, "Looking closer…", HOW_LONG)
+
+    def pick_object(self) -> None:
+        """Turn on drawing a box, or off again."""
+        on = not self.canvas.is_boxing
+        self.canvas.start_box(on)
+        self.ghost.setChecked(on)  # the right object may be hidden now
+        self._show_pick()
+
+    def _show_pick(self) -> None:
+        on = self.canvas.is_boxing
+        self.pick_button.setText("Stop picking" if on else "Pick the object")
+        self.pick_button.setAccessibleName(self.pick_button.text())
+        if on:
+            self.note.say(DRAW_A_BOX)
+        elif self.note.message == DRAW_A_BOX:
+            self.note.say("")
+
+    def _box_drawn(self, box: QRectF) -> None:
+        rgb, kept = self.editor.rgb, self.editor.painted.copy()
+        height, width = rgb.shape[:2]
+        left, top, right, bottom = max(0, int(box.left())), max(0, int(box.top())), min(width, int(box.right()) + 1), min(height, int(box.bottom()) + 1)
+        if min(right - left, bottom - top) < max(16, 0.02 * min(height, width)):
+            return  # a click or a slip: wait for a real box
+        self._finish_sliders()
+        self.canvas.start_box(False)
+        self.ghost.setChecked(False)
+        self._show_pick()
+        area = left, top, right, bottom
+        self._start(lambda task: look_inside(rgb, area, kept, task.cancel), self._found_again, "Looking inside your box…", HOW_LONG)
 
     def _found_again(self, mask: np.ndarray) -> None:
         self._task = None
@@ -318,6 +352,9 @@ class CutOut(Screen):
         if self.editor is not None:
             self._stroke_ended()
             self._finish_sliders()
+
+    def leave(self) -> None:
+        self.commit()
 
     def _store(self) -> None:
         """Put the cut-out into the project."""
@@ -343,7 +380,10 @@ class CutOut(Screen):
         self.canvas.can_paint = ready
         self.undo_button.setEnabled(ready and editor.history.can_undo)
         self.redo_button.setEnabled(ready and editor.history.can_redo)
-        for widget in (self.again_button, self.reset_button, self.zoom_out, self.zoom_text, self.zoom_in, *self._tools):
+        if not ready and self.canvas.is_boxing:
+            self.canvas.start_box(False)
+            self._show_pick()
+        for widget in (self.pick_button, self.again_button, self.reset_button, self.zoom_out, self.zoom_text, self.zoom_in, *self._tools):
             widget.setEnabled(ready)
         self.next_button.setEnabled(ready and bool(editor.painted.any()))
         self.save_button.setEnabled(self._document is not None)

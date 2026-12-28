@@ -18,7 +18,7 @@ from mouse.core.process import ErrorReader, start, stop
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.model import has_clear_object
 
-MODEL = "birefnet-lite"
+MODEL = "birefnet-v2"
 WORKER_FLAG = "--find-object"  # how the packaged app is asked to be the worker
 
 
@@ -36,7 +36,7 @@ def find_mask(photo: Photo, cancel: threading.Event | None = None) -> np.ndarray
     """The object's mask, which may be empty. Uses the photo's own transparency if it has any."""
     if photo.alpha is not None:
         return photo.alpha
-    key = hashlib.sha256(f"{MODEL} v1 {photo.rgb.shape}".encode() + photo.rgb.tobytes()).hexdigest()
+    key = hashlib.sha256(f"{MODEL} v2 {photo.rgb.shape}".encode() + photo.rgb.tobytes()).hexdigest()
     saved = cache_folder("cutout") / f"{key}.png"
     mask = _read(saved)
     if mask is None or mask.shape != photo.rgb.shape[:2]:
@@ -65,6 +65,43 @@ def look_closer(rgb: np.ndarray, mask: np.ndarray, cancel: threading.Event | Non
     found = np.zeros_like(mask)
     found[top:bottom, left:right] = _run_model(rgb[top:bottom, left:right].copy(), cancel)
     return found
+
+
+def look_inside(rgb: np.ndarray, box: tuple[int, int, int, int], kept: np.ndarray, cancel: threading.Event | None = None) -> np.ndarray:
+    """Search only inside a box the user drew: left, top, right, bottom in photo pixels.
+
+    `kept` is the mask so far. If most of it is outside the box, it is the wrong object, so its part in the box is hidden first.
+    """
+    height, width = rgb.shape[:2]
+    extra = round(0.03 * max(box[2] - box[0], box[3] - box[1]))  # nobody draws exactly along the object
+    left, top, right, bottom = max(0, box[0] - extra), max(0, box[1] - extra), min(width, box[2] + extra), min(height, box[3] + extra)
+    found = np.zeros((height, width), np.uint8)
+    piece, solid = rgb[top:bottom, left:right].copy(), kept > 127
+    wrong = solid[top:bottom, left:right]
+    if wrong.any() and wrong.sum() < 0.5 * solid.sum():
+        side = 2 * round(0.004 * max(height, width)) + 3
+        wrong = cv2.dilate(wrong.astype(np.uint8), np.ones((side, side), np.uint8)) > 0  # its soft edge too
+        piece = _painted_over(piece, wrong)
+    else:
+        wrong = np.zeros_like(wrong)
+    result = _run_model(piece, cancel)
+    result[wrong] = 0
+    found[top:bottom, left:right] = result
+    return found
+
+
+def _painted_over(rgb: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+    """Fill the hidden area with the blurred colours around it, nearest first."""
+    result, missing = rgb.copy(), hidden.copy()
+    colours, known = rgb.astype(np.float32) * ~hidden[..., None], (~hidden).astype(np.float32)
+    size = 9
+    while missing.any() and size < 4 * max(hidden.shape):
+        weight = cv2.blur(known, (size, size))
+        reached = missing & (weight > 0.02)
+        result[reached] = np.rint(cv2.blur(colours, (size, size))[reached] / weight[reached][:, None])
+        missing &= ~reached
+        size = size * 2 + 1
+    return result
 
 
 def _run_model(rgb: np.ndarray, cancel: threading.Event | None) -> np.ndarray:

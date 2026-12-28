@@ -27,12 +27,15 @@ class CutoutCanvas(ZoomCanvas):
     stroke_started = Signal(QPointF)
     stroke_moved = Signal(QPointF)
     stroke_ended = Signal()
+    box_drawn = Signal(QRectF)  # in photo pixels
 
     def __init__(self):
         super().__init__("Cut-out")
         self.backdrop, self.ghost, self.brush_size, self.can_paint = "checks", False, 40, False
         self._pixels: np.ndarray | None = None
         self._painting = False
+        self.is_boxing = False  # the mouse draws a box around the object instead of painting
+        self._corner: QPointF | None = None  # where the box starts, in photo pixels
 
     # Pictures
 
@@ -51,7 +54,8 @@ class CutoutCanvas(ZoomCanvas):
 
     def clear(self) -> None:
         self._pixels = self.photo_size = None
-        self.can_paint = self._painting = False
+        self.can_paint = self._painting = self.is_boxing = False
+        self._corner = None
         self.fit()
 
     def refresh(self) -> None:
@@ -90,34 +94,57 @@ class CutoutCanvas(ZoomCanvas):
         across, down = self._mask.shape[1] / step / box.width(), self._mask.shape[0] / step / box.height()
         source = QRectF((visible.left() - box.left()) * across, (visible.top() - box.top()) * down, visible.width() * across, visible.height() * down)
         painter.drawImage(visible, image, source)
-        if self._mouse is not None and self.can_paint and not self._space and self._drag is None:
+        if self._corner is not None and self._mouse is not None:
+            self._draw_box(painter, QRectF(self.stage_point(self._corner), self._mouse).normalized())
+        elif self._mouse is not None and self.can_paint and not self.is_boxing and not self._space and self._drag is None:
             half = self.brush_size / 2
             painter.setBrush(Qt.BrushStyle.NoBrush)
             for colour, width in (("#FFFDF8", 4.0), ("#211D19", 1.8)):
                 painter.setPen(QPen(QColor(colour), width))
                 painter.drawEllipse(self._mouse, half, half)
 
-    # The brush
+    def _draw_box(self, painter: QPainter, box: QRectF) -> None:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for colour, width in (("#FFFDF8", 5.0), ("#211D19", 2.2)):
+            painter.setPen(QPen(QColor(colour), width))
+            painter.drawRoundedRect(box, 6, 6)
+
+    # The brush and the box
+
+    def start_box(self, on: bool = True) -> None:
+        self.is_boxing, self._corner = on and self.can_paint, None
+        self.show_cursor()
+        self.update()
 
     def press_tool(self, event) -> None:
-        if self.can_paint:
+        if self.is_boxing and self.can_paint:
+            self._corner = self.photo_point(event.position())
+        elif self.can_paint:
             self._painting = True
             self.stroke_started.emit(self.photo_point(event.position()))
 
     def move_tool(self, event) -> None:
         if self._painting:
             self.stroke_moved.emit(self.photo_point(event.position()))
+        elif self._corner is not None:
+            self.update()
 
     def release_tool(self, event) -> None:
         if self._painting:
             self._painting = False
             self.stroke_ended.emit()
+        elif self._corner is not None:
+            box, self._corner = QRectF(self._corner, self.photo_point(event.position())).normalized(), None
+            self.update()
+            self.box_drawn.emit(box)
 
     @property
     def is_using_tool(self) -> bool:
-        return self._painting
+        return self._painting or self._corner is not None
 
     def tool_cursor(self) -> Qt.CursorShape:
+        if self.can_paint and self.is_boxing:
+            return Qt.CursorShape.CrossCursor
         return Qt.CursorShape.BlankCursor if self.can_paint else Qt.CursorShape.ArrowCursor
 
     def enterEvent(self, event) -> None:

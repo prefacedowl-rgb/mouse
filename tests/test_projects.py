@@ -15,7 +15,7 @@ from mouse.core.document import Document, Edges
 from mouse.core.errors import MouseError
 from mouse.core.history import History
 from mouse.core.project import default_face
-from mouse.core.project_file import make_thumbnail, open_project, save_project
+from mouse.core.project_file import VERSION, make_thumbnail, open_project, save_project
 
 NAME = "mluvící krabice बोलता डिब्बा બોક્સ"
 
@@ -150,7 +150,7 @@ def test_damaged_files_are_refused(document, tmp_path):
     with pytest.raises(MouseError, match="could not be opened"):
         open_project(rewrite(good, photo__png=b"not a photo"), tmp_path / "again")
     with pytest.raises(MouseError, match="newer Mouse"):
-        open_project(rewrite(good, lambda d: d.update(version=4)), tmp_path / "again")
+        open_project(rewrite(good, lambda d: d.update(version=VERSION + 1)), tmp_path / "again")
     with pytest.raises(MouseError, match="not found"):
         open_project(tmp_path / "gone.mouse", tmp_path / "again")
     assert not (tmp_path / "again").exists()

@@ -1,5 +1,6 @@
 """Turns any supported recording into the 16 kHz mono WAV used for analysis."""
 
+import shutil
 import subprocess
 import threading
 import time
@@ -18,11 +19,23 @@ STEADY_CLOCK = "aresample=async=1:first_pts=0"
 
 def convert_for_analysis(source: Path, target: Path, cancel: threading.Event | None = None) -> int:
     """Write the WAV and return its exact length in samples."""
+    return _convert(source, target, ["-ar", RATE, "-ac", 1, "-c:a", "pcm_s16le"], cancel)
+
+
+def convert_for_listening(source: Path, target: Path, rate: int, seconds: float, cancel: threading.Event | None = None) -> int:
+    """Write a FLAC in the recording's own quality that can be played from any moment at once."""
+    needed = seconds * rate * 4 + 50_000_000
+    if shutil.disk_usage(target.parent).free < needed:
+        raise MouseError(f"There isn’t enough disk space to play this recording. Free up about {needed / 1e6:.0f} MB, then try again.")
+    return _convert(source, target, ["-ar", rate, "-ac", 2, "-c:a", "flac", "-sample_fmt", "s16", "-compression_level", 0], cancel)
+
+
+def _convert(source: Path, target: Path, sound: list, cancel: threading.Event | None) -> int:
     if not source.is_file():
         raise MouseError(f"The recording “{source}” was not found. Check the name and folder.")
     process = start(
         [program("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", source.absolute(), "-map", "0:a:0", "-af", STEADY_CLOCK,
-         "-ar", RATE, "-ac", 1, "-c:a", "pcm_s16le", target.absolute()],
+         *sound, target.absolute()],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )  # fmt: skip
     errors = ErrorReader(process)

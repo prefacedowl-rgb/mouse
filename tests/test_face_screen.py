@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
-from test_app import application, disc, files, make_project, until, window  # noqa: F401 (fixtures)
+from test_app import application, disc, files, make_project, rest, until, window  # noqa: F401 (fixtures)
 
 from mouse.core.placing import part_quad
 from mouse.core.project_file import open_project
@@ -324,14 +324,14 @@ def test_eyes_follow_the_mouse_and_blink(face, monkeypatch):
     QTest.mouseMove(face.canvas, QPoint(40, 200))
     assert face.canvas._touches() == {}
     face.canvas._start_blink()
-    QTest.qWait(120)
+    rest(120)
     assert face.canvas._blink == 0
 
 
 def test_everything_has_a_name_and_the_keyboard_reaches_it(face, window):
     for chosen in ([], [4]):
         face._select(chosen)
-        QTest.qWait(20)
+        rest(20)
         wanted = {w for w in face.findChildren(QWidget) if w.isVisible() and w.isEnabled() and w.focusPolicy() & Qt.FocusPolicy.TabFocus}
         assert all(w.accessibleName() for w in wanted) and sum(isinstance(w, Tile) for w in wanted) >= 20
         reached, start = set(), None

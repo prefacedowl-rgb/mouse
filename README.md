@@ -6,14 +6,14 @@ A desktop app for Windows and Mac that makes any object talk.
 
 | Step | State |
 |---|---|
-| Cut out the object (BiRefNet lite) | Done |
+| Cut out the object (BiRefNet V2, a closer second look, full-size edges) | Done |
 | Transparent video from the command line, with lip sync (includes M1) | Done |
 | M2: blinks, glances, eyebrows, ears, moods | Done |
 | M3: long recordings (splitting, one-hour tests) | Done |
 | M4: app window, Home, Add Photo, Add Voice, Cut Out screen, projects | Done |
 | M5: Face Editor, live preview, Test the voice | Done |
-| M6: moods timeline | In progress |
-| M7: export screens | Not started |
+| M6: moods timeline | Done |
+| M7: export screens | In progress |
 
 ## Set up (Mac)
 
@@ -28,7 +28,12 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
     .venv/bin/python -m mouse
 
 Add a photo, add a voice, fix the cut-out, place the face, then save it as a
-`.mouse` project. In the Face Editor:
+`.mouse` project.
+
+If the wrong thing was cut out, press "Pick the object" and draw a box around the
+right one. "Try again" looks again around what is kept. The brushes fix details.
+
+In the Face Editor:
 
 - Drag a part to move it. Yellow corners tilt it, the side handle changes its
   size and the top handle turns it. "Tilt whole face" does this for everything.
@@ -36,6 +41,17 @@ Add a photo, add a voice, fix the cut-out, place the face, then save it as a
   bigger steps), Delete removes, Ctrl/Cmd+D duplicates, Ctrl/Cmd+A chooses all.
 - Parts line up with each other; hold Ctrl/Cmd or Alt to place them freely.
 - "Test the voice" plays three seconds with speech in them, moving as in the video.
+
+On the moods screen:
+
+- Drag a mood onto the timeline, or click it to add it at the playhead. Drag its
+  middle to move it and its ends to resize it.
+- Click a mouth on the Mouth track to choose another shape for it.
+- "Suggest moods" only looks at how loud and high the voice is, and only suggests
+  Calm or Excited. It does not detect feelings.
+- Space plays and pauses. On the timeline, arrow keys move the chosen mood (Shift:
+  one second, Alt: its end), Page Up/Down choose a mood, Enter chooses the mouth at
+  the playhead, Delete removes.
 
 The export screen comes in M7. Until then, turn a saved project into a video,
 with the face where you placed it:

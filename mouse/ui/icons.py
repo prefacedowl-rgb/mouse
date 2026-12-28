@@ -32,6 +32,8 @@ _ICONS = {  # name: (view box size, drawing)
     "microphone": (20, f'<path {_LINE.format(1.8)} d="M10 2.5A2.5 2.5 0 0 1 12.5 5V9A2.500 2.500 0 0 1 7.5 9V5A2.5 2.5 0 0 1 10 2.5ZM4.500 9A5.500 5.500 0 0 0 15.500 9M10 14.5V17.500"/>'),
     "brush": (18, f'<path {_LINE.format(1.8)} d="M15.5 2.500L8 10M8 10A2.600 2.600 0 0 0 4.500 11.500C4 13.500 3.500 14.500 2.500 15.500C5 15.800 8.500 15.500 9 12.500A2.600 2.600 0 0 0 8 10Z"/>'),
     "eraser": (18, f'<path {_LINE.format(1.8)} d="M6 15L2.500 11.500L10.500 3.500L15 8L8 15ZM6.500 7.500L11 12M6 15H15.500"/>'),
+    "pause": (18, '<path fill="INK" d="M4 3H7.500V15H4ZM10.500 3H14V15H10.500Z"/>'),
+    "box": (18, f'<path {_LINE.format(1.8)} d="M2.500 6V2.500H6M12 2.500H15.500V6M15.500 12V15.500H12M6 15.500H2.500V12"/><circle fill="INK" cx="9" cy="9" r="2.4"/>'),
     "tilt": (18, f'<path {_LINE.format(1.8)} d="M3 2.500L15 5.500V12.500L3 15.500Z"/>'),
     "straight": (18, f'<path {_LINE.format(1.8)} d="M3 4H15V14H3Z"/>'),
     "copy": (18, f'<path {_LINE.format(1.8)} d="M6.500 6.500H15V15H6.500ZM11.500 6V3H3V11.500H6"/>'),

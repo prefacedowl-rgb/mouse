@@ -9,7 +9,7 @@ run() {  # name, file, and which of its tests: every second one, starting at 0 o
 for file in tests/test_*.py; do
   name=$(basename "$file" .py)
   case $name in
-    test_app | test_face_screen) run "$name-1" "$file" 0 "$@"; run "$name-2" "$file" 1 "$@" ;;  # these wait for a real window
+    test_app | test_face_screen | test_moods_screen) run "$name-1" "$file" 0 "$@"; run "$name-2" "$file" 1 "$@" ;;  # these wait for a real window
     *) run "$name" "$file" "" "$@" ;;
   esac
 done

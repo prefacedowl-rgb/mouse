@@ -5,7 +5,8 @@
 | What | Version | Licence | Source | SHA-256 |
 |---|---|---|---|---|
 | Rhubarb Lip Sync (Mac, Intel) | 1.14.0 | MIT; its parts are MIT, BSD or similar (full text: `bin/macos/LICENSE.md`) | [GitHub release](https://github.com/DanielSWolf/rhubarb-lip-sync/releases/tag/v1.14.0) | zip `f991deacac6c973a14a4431a16a58b842f436531e120cfaea142c87c0d3ab4c5` |
-| BiRefNet lite (`birefnet-lite.onnx`) | general, swin_v1_tiny, epoch 232 | MIT | [rembg release v0.0.0](https://github.com/danielgatis/rembg/releases/tag/v0.0.0), from [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | `5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333` |
+| **BiRefNet V2** (`birefnet-v2-dis5k.onnx`), finds the object in photos | V2-DIS5K, float32 | MIT (`licences/BiRefNet-V2-LICENSE.txt`), and the **DINOv3 License** for the part made by Meta (`licences/DINOv3-LICENSE.md`) | [author's Hugging Face page](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K), file `onnx/model.onnx` | `7d0e39e5daf93491f0266424908e6abd9ae1871bca5780459d347e2bea69576a` |
+| BiRefNet lite (`birefnet-lite.onnx`): comparison only, no longer used by the app | general, swin_v1_tiny, epoch 232 | MIT | [rembg release v0.0.0](https://github.com/danielgatis/rembg/releases/tag/v0.0.0), from [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | `5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333` |
 | IS-Net general use (`isnet-general-use.onnx`): comparison only, not used by the app | n/a | Code: Apache-2.0. Weights: no separate licence found | [rembg release v0.0.0](https://github.com/danielgatis/rembg/releases/tag/v0.0.0), from [DIS](https://github.com/xuebinqin/DIS) | `60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a` |
 | FFmpeg | 9.1 (Homebrew), development only | **GPL** build. Not to be shipped; the app needs an LGPL build | already on the development Mac | n/a |
 
@@ -36,6 +37,11 @@ License 1.1 allows including them in an app you sell. The fonts can't be sold on
   writing that commercial use is allowed. Some training photo sets (such as
   DIS5K) are for non-commercial use only. The author argues this does not bind
   people who use the weights, and says that is not legal advice. Ask a lawyer.
+- **DINOv3 (Meta), inside BiRefNet V2.** Selling is allowed, with conditions.
+  The licence text must come with the app, and your own terms must pass it on.
+  It forbids military, weapons, nuclear and spying uses, and breaking trade
+  sanctions. You must protect Meta if someone makes a claim because of your use.
+  Show it to the same lawyer.
 - **PySide6 (LGPL).** Selling is allowed, but users must be able to replace the
   Qt files, and the licence text must come with the app.
 - **FFmpeg.** Ship an LGPL build. H.264 and AAC may also need patent licences in

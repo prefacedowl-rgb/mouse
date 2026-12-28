@@ -144,7 +144,7 @@ def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, conten
     for start, end in lipsync.guessed:
         print(f"Note: lip sync failed from {_clock(start)} to {_clock(end)}, so the mouth follows loudness there. "
               "Run it again to retry just that part.")  # fmt: skip
-    mouth = lipsync.mouth
+    mouth = lipsync.mouth.corrected(content.mouth_fixes)
     parts = content.parts
     if parts is None or options.face_at or options.face_size != 1:
         parts = default_face(mask, options.face_at, options.face_size)

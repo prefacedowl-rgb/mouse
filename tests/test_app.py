@@ -12,7 +12,7 @@ import soundfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl  # noqa: E402
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QDropEvent  # noqa: E402
 from PySide6.QtMultimedia import QAudioFormat  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -25,7 +25,7 @@ from mouse.core.paths import data_folder  # noqa: E402
 from mouse.core.project_file import open_project  # noqa: E402
 from mouse.lipsync.rhubarb import LipSync  # noqa: E402
 from mouse.lipsync.timeline import MouthTimeline  # noqa: E402
-from mouse.ui import cut_out, face_editor, theme  # noqa: E402
+from mouse.ui import cut_out, face_editor, moods, theme  # noqa: E402
 from mouse.ui import window as window_module  # noqa: E402
 from mouse.ui.widgets import Button, Choice, Slider  # noqa: E402
 from mouse.ui.window import Window  # noqa: E402
@@ -61,6 +61,8 @@ def window(application, tmp_path, monkeypatch):
     monkeypatch.setenv("MOUSE_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(cut_out, "find_mask", lambda photo, cancel: disc(photo.rgb.shape, 400, 300, 150))
     monkeypatch.setattr(face_editor, "find_mouth_shapes", quick_lips)
+    monkeypatch.setattr(moods, "find_mouth_shapes", quick_lips)
+    monkeypatch.setattr(moods.VoiceSound, "play", lambda *a: pytest.fail("tests must not make a sound"))
     monkeypatch.setattr(face_editor.ExcerptSound, "start", lambda *a: pytest.fail("tests must not make a sound"))
     monkeypatch.setattr(Window, "ask", lambda self, title, *rest: pytest.fail(f"unexpected question: {title}"))
     made = Window(Settings())
@@ -72,16 +74,23 @@ def window(application, tmp_path, monkeypatch):
     made.close()
 
 
-def quick_lips(wav, language, cancel=None):
+def quick_lips(wav, language, *rest, **more):
     length = soundfile.info(wav).frames
     return LipSync(MouthTimeline.from_cues([(0, "X"), (0.4, "D"), (0.8, "X")], length, 16000))
+
+
+def rest(milliseconds):
+    """Let the window work. QTest.qWait would hold up the work in the background."""
+    loop = QEventLoop()
+    QTimer.singleShot(milliseconds, loop.quit)
+    loop.exec()
 
 
 def until(ready, seconds=15):
     end = time.monotonic() + seconds
     while not ready():
         assert time.monotonic() < end, "took too long"
-        QTest.qWait(10)
+        rest(10)
 
 
 def answers(monkeypatch, *replies):
@@ -134,6 +143,8 @@ def test_the_whole_way_from_photo_to_saved_and_back(window, files, tmp_path, mon
     assert window.stack.currentWidget() is window.face
     until(lambda: window.face.editor is not None)
     window.face.next_button.click()
+    assert window.stack.currentWidget() is window.moods
+    window.moods.next_button.click()
     until(lambda: window.stack.currentWidget() is window.home)
     saved = target.with_name(target.name + ".mouse")
     assert saved.is_file() and window.document is None and not any(data_folder("unsaved").iterdir())
@@ -147,6 +158,13 @@ def test_the_whole_way_from_photo_to_saved_and_back(window, files, tmp_path, mon
     assert window.document.content.voice.name == "voice.wav" and window.document.content.photo.name == files[0].name
     window.close_project()  # nothing changed, so nothing is asked
     assert window.document is None
+
+
+def test_leaving_at_once_keeps_an_edge_change(window, files):
+    make_project(window, files)
+    window.cutout.smooth.slider.setValue(50)
+    window.show_screen(window.face)  # before the half second that ends a run of arrow keys
+    assert window.document.content.edges.smooth > 0
 
 
 def test_closing_with_changes_asks(window, files, tmp_path, monkeypatch):
@@ -279,6 +297,34 @@ def test_try_again(window, files, monkeypatch):
     assert window.document.painted is before and "unchanged" in screen.note.message
     screen.undo_button.click()
     assert window.document.painted[300, 500] == 255
+
+
+def test_picking_the_right_object_with_a_box(window, files, monkeypatch):
+    make_project(window, files)
+    screen, boxes = window.cutout, []
+
+    def inside(rgb, box, kept, cancel):
+        assert kept[300, 450] == 255
+        boxes.append(box)
+        return disc(rgb.shape, 300, 300, 80)
+
+    monkeypatch.setattr(cut_out, "look_inside", inside)
+    canvas, before = screen.canvas, window.document.painted
+    screen.pick_button.click()
+    assert canvas.is_boxing and "Draw a box" in screen.note.message and screen.ghost.isChecked()
+    drag(canvas, middle(canvas), middle(canvas) + QPoint(1, 1))  # a slip
+    assert canvas.is_boxing and not boxes and window.document.painted is before
+    start, end = (canvas.stage_point(QPointF(*at)).toPoint() for at in ((200, 210), (420, 400)))
+    drag(canvas, end, start)  # any direction works
+    until(lambda: boxes and screen._task is None and screen._finishing is None)
+    assert boxes[0] == pytest.approx((200, 210, 420, 400), abs=4)
+    assert window.document.painted[300, 300] == 255 and window.document.painted[300, 450] == 0
+    assert not canvas.is_boxing and not screen.note.message and screen.pick_button.text() == "Pick the object"
+    screen.undo_button.click()
+    assert window.document.painted[300, 450] == 255
+    screen.pick_button.click()
+    screen.pick_button.click()
+    assert not canvas.is_boxing and not screen.note.message
 
 
 def test_bad_photos_and_recordings_say_what_to_do(window, files, tmp_path):

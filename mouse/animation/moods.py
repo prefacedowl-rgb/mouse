@@ -58,7 +58,7 @@ def mood_range(name: str) -> tuple[float, float]:
 
 
 def mood_values(spans: Sequence[MoodSpan], times: np.ndarray) -> dict[str, np.ndarray]:
-    """Each mood setting at each moment. Time without a mood is neutral."""
+    """Each mood setting at each moment. Time without a mood is neutral. `times` must go up."""
     changes = [(0.0, "neutral")]
     previous_end = 0.0
     for span in sorted(spans, key=lambda s: s.start):
@@ -73,7 +73,7 @@ def mood_values(spans: Sequence[MoodSpan], times: np.ndarray) -> dict[str, np.nd
     for i, (start, name) in enumerate(changes):
         end = changes[i + 1][0] if i + 1 < len(changes) else np.inf
         goal = np.array(astuple(MOODS[name]), float)
-        here = (times >= start) & (times < end)
+        here = slice(*np.searchsorted(times, (start, end)))
         part = _ease((times[here] - start) / BLEND_SECONDS)[:, None]
         values[here] = current + (goal - current) * part
         current = current + (goal - current) * float(_ease(np.array((end - start) / BLEND_SECONDS)))
