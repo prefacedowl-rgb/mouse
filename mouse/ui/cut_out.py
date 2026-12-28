@@ -24,6 +24,7 @@ class CutOut(Screen):
     next = Signal()
     save = Signal()
     changed = Signal()
+    finished = Signal()  # `result` is up to date
 
     def __init__(self):
         super().__init__()
@@ -43,7 +44,7 @@ class CutOut(Screen):
         self.zoom_text = Button("100%", name="Fit photo to window", on_click=lambda: self.canvas.fit())
         self.zoom_text.setMinimumWidth(56)
         self.zoom_in = Button(icon="plus", name="Zoom in", on_click=lambda: self.canvas.zoom_by(1.25))
-        self.next_button = Button("Save and finish", "next", "primary", icon_after=True, on_click=self.next.emit)
+        self.next_button = Button("Next: place the face", "next", "primary", icon_after=True, on_click=self.next.emit)
         toolbar = Toolbar(Button("Voice", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.again_button,
                           self.reset_button, self.save_button, "space", self.zoom_out, self.zoom_text, self.zoom_in, self.next_button)  # fmt: skip
 
@@ -137,6 +138,15 @@ class CutOut(Screen):
         self.canvas.show_cutout(editor.rgb, editor.colours, editor.mask)
         self._show_edges()
         self._show_state()
+        self.finished.emit()
+
+    @property
+    def result(self) -> tuple | None:
+        """The finished cut-out: a key for this version, the photo, its cleaned colours, and the mask. None while it is being made."""
+        editor = self.editor
+        if editor is None or self._task is not None or self._finishing is not None or editor.is_painting:
+            return None
+        return (id(editor), editor.version), editor.rgb, editor.colours, editor.mask
 
     def _failed(self, message: str) -> None:
         self._task = None
@@ -255,6 +265,7 @@ class CutOut(Screen):
                 editor.use(*result)
                 self.canvas.show_cutout(editor.rgb, editor.colours, editor.mask)
                 self._show_state()
+                self.finished.emit()
             elif not editor.is_painting:
                 self._finish()
 

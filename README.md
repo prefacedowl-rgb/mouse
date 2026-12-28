@@ -11,8 +11,9 @@ A desktop app for Windows and Mac that makes any object talk.
 | M2: blinks, glances, eyebrows, ears, moods | Done |
 | M3: long recordings (splitting, one-hour tests) | Done |
 | M4: app window, Home, Add Photo, Add Voice, Cut Out screen, projects | Done |
-| M5: Face Editor, live preview, Test the voice | In progress |
-| Timeline, export screens | Not started |
+| M5: Face Editor, live preview, Test the voice | Done |
+| M6: moods timeline | In progress |
+| M7: export screens | Not started |
 
 ## Set up (Mac)
 
@@ -26,8 +27,18 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
 
     .venv/bin/python -m mouse
 
-Add a photo, add a voice, fix the cut-out, then save it as a `.mouse` project.
-Placing the face comes next, in M5. Until then, turn a saved project into a video with:
+Add a photo, add a voice, fix the cut-out, place the face, then save it as a
+`.mouse` project. In the Face Editor:
+
+- Drag a part to move it. Yellow corners tilt it, the side handle changes its
+  size and the top handle turns it. "Tilt whole face" does this for everything.
+- Shift-click or drag a box to choose several parts. Arrow keys nudge (Shift for
+  bigger steps), Delete removes, Ctrl/Cmd+D duplicates, Ctrl/Cmd+A chooses all.
+- Parts line up with each other; hold Ctrl/Cmd or Alt to place them freely.
+- "Test the voice" plays three seconds with speech in them, moving as in the video.
+
+The export screen comes in M7. Until then, turn a saved project into a video,
+with the face where you placed it:
 
     .venv/bin/python -m mouse.cli --project "My box.mouse" --out talk.mp4
 

@@ -24,6 +24,11 @@ class Part:
     colour: str | None = None  # None uses the face set's own colour
     shadow: float = 0.45
     blend: float = 0.08
+    opacity: float = 1.0
+    style: str | None = None  # the face set it comes from; None uses the project's
+    # Four-corner tilt: how far each corner (top left, top right, bottom right, bottom
+    # left) is moved, in halves of the part's own box. Empty means not tilted.
+    corners: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -64,12 +69,19 @@ def default_face(mask: np.ndarray, centre: tuple[float, float] | None = None, si
     height, width = mask.shape
     left, top, right, bottom = object_box(mask)
     cx, cy = centre or ((left + right) / 2 / width, (top + bottom) / 2 / height)
-    unit = min((right - left) / _FACE_WIDTH, (bottom - top) / _FACE_HEIGHT) * 0.75 * size
-    scale = unit * 600 / min(width, height)
+    scale = face_scale(mask) * size
+    unit = scale * min(width, height) / 600
     return tuple(
         Part(kind, side, cx + x * unit / width, cy + y * unit / height, part_size * scale, turn, flip=flip)
         for kind, side, x, y, part_size, turn, flip in _FACE
     )
+
+
+def face_scale(mask: np.ndarray) -> float:
+    """The part size that counts as 100% on this object."""
+    left, top, right, bottom = object_box(mask)
+    unit = min((right - left) / _FACE_WIDTH, (bottom - top) / _FACE_HEIGHT) * 0.75
+    return unit * 600 / min(mask.shape)
 
 
 def object_box(mask: np.ndarray) -> tuple[int, int, int, int]:

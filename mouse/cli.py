@@ -10,6 +10,7 @@ import argparse
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -19,8 +20,8 @@ from mouse.audio.convert import convert_for_analysis
 from mouse.animation.moods import MOODS, MoodSpan
 from mouse.audio.loudness import measure_loudness
 from mouse.audio.pitch import measure_pitch
+from mouse.core.document import Content
 from mouse.core.errors import Cancelled, MouseError
-from mouse.core.paths import FACE_SETS
 from mouse.core.photo import load_photo
 from mouse.core.project import Project, default_face
 from mouse.core.project_file import open_project
@@ -31,9 +32,11 @@ from mouse.export.exporter import SPARE_BYTES, estimate_size, export_video, fram
 from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.lipsync.rhubarb import find_mouth_shapes
+from mouse.render.face_set import face_set_names
 from mouse.render.renderer import SHAPE_RATIOS, Framing, Renderer
 
 SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "ears": "ear wiggle", "bounce": "head bounce"}
+SLIDER_FIELDS = {"blink": "blinking", "brows": "brow_movement", "ears": "ear_wiggle", "bounce": "bounce"}
 QUALITIES = {"720p": 720, "1080p": 1080, "4k": 2160}
 
 
@@ -63,13 +66,13 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--audio", type=Path)
     parser.add_argument("--out", type=Path, required=True, nargs="+", help="files ending in .mov, .webm, .mp4 or .png")
     parser.add_argument("--language", default="en", help="en for English; anything else works by sound alone")
-    parser.add_argument("--face", default="paper", choices=sorted(p.name for p in FACE_SETS.iterdir() if p.is_dir()))
+    parser.add_argument("--face", choices=face_set_names())
     parser.add_argument("--face-at", type=_pair, help="middle of the face, as fractions of the photo, like 0.5,0.4")
     parser.add_argument("--face-size", type=float, default=1.0)
     parser.add_argument("--moods", help=f"start:mood pairs, like 0:happy,4.5:sad. Moods: {', '.join(MOODS)}")
     for name, label in SLIDERS.items():
-        parser.add_argument(f"--{name}", type=int, default=50, help=f"{label}, 0 to 100")
-    parser.add_argument("--seed", type=int, default=1, help="another number gives other blinks and glances")
+        parser.add_argument(f"--{name}", type=int, help=f"{label}, 0 to 100 (normally 50)")
+    parser.add_argument("--seed", type=int, help="another number gives other blinks and glances")
     parser.add_argument("--shape", default="fit", choices=list(SHAPE_RATIOS))
     parser.add_argument("--zoom", type=float, default=1.0, help="size of the object in the frame")
     parser.add_argument("--move", type=_pair, default=(0.0, 0.0), help="move the object, as fractions of the frame")
@@ -93,9 +96,9 @@ def run(options: argparse.Namespace) -> None:
         if target.suffix.lower() not in {".png", *(f.suffix for f in FORMATS.values())}:
             raise MouseError(f"“{target.name}” must end in .mov, .webm, .mp4 or .png.")
     sliders = {name: getattr(options, name) for name in SLIDERS}
-    if any(not 0 <= value <= 100 for value in sliders.values()) or options.face_size <= 0 or options.zoom <= 0:
+    if any(value is not None and not 0 <= value <= 100 for value in sliders.values()) or options.face_size <= 0 or options.zoom <= 0:
         raise MouseError("Blink, brows, ears and bounce must be 0 to 100, and sizes must be more than 0.")
-    if options.seed < 0:
+    if options.seed is not None and options.seed < 0:
         raise MouseError("The seed must be 0 or more.")
     if options.project:
         with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
@@ -105,13 +108,13 @@ def run(options: argparse.Namespace) -> None:
             options.audio = document.media_path(document.content.voice)
             options.language = document.content.language
             if document.painted is None:
-                _make(options, *cut_out(document.photo()))
+                _make(options, *cut_out(document.photo()), document.content)
             elif not document.painted.any():
                 raise MouseError("Nothing is kept in this project’s cut-out. Fix it in the app first.")
             else:
                 edges = document.content.edges
                 mask = adjust_edges(document.painted, edges.smooth, edges.feather, edges.grow)
-                _make(options, clean_edge_colours(document.photo().rgb, mask), mask)
+                _make(options, clean_edge_colours(document.photo().rgb, mask), mask, document.content)
         return
     if not options.photo or not options.audio:
         raise MouseError("Give a --photo and an --audio file, or a --project saved by the app.")
@@ -122,8 +125,14 @@ def run(options: argparse.Namespace) -> None:
     _make(options, *cut_out(photo))
 
 
-def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray) -> None:
-    sliders = {name: getattr(options, name) for name in SLIDERS}
+def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content = Content()) -> None:
+    """Options given on the command line win over what the project says."""
+
+    def chosen(option, saved):
+        return saved if option is None else option
+
+    sliders = {name: chosen(value and value / 100, getattr(content, field))
+               for name, field in SLIDER_FIELDS.items() for value in [getattr(options, name)]}  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
         wav = Path(folder) / "voice.wav"
         convert_for_analysis(options.audio, wav)
@@ -136,10 +145,14 @@ def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray) -> Non
         print(f"Note: lip sync failed from {_clock(start)} to {_clock(end)}, so the mouth follows loudness there. "
               "Run it again to retry just that part.")  # fmt: skip
     mouth = lipsync.mouth
-    parts = default_face(mask, options.face_at, options.face_size)
-    moods = _moods(options.moods, mouth.length / mouth.rate) if options.moods else ()
-    project = Project(rgb, mask, parts, mouth, loudness, pitch, moods, options.face, sliders["blink"] / 100,
-                      sliders["brows"] / 100, sliders["ears"] / 100, sliders["bounce"] / 100, options.seed)  # fmt: skip
+    parts = content.parts
+    if parts is None or options.face_at or options.face_size != 1:
+        parts = default_face(mask, options.face_at, options.face_size)
+    elif options.face:
+        parts = tuple(replace(part, style=None, colour=None) for part in parts)
+    moods = _moods(options.moods, mouth.length / mouth.rate) if options.moods else content.moods
+    project = Project(rgb, mask, parts, mouth, loudness, pitch, moods, chosen(options.face, content.face_set), sliders["blink"],
+                      sliders["brows"], sliders["ears"], sliders["bounce"], chosen(options.seed, content.seed))  # fmt: skip
     renderer = Renderer(project, QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
     for target in options.out:
         _save(options, renderer, target)

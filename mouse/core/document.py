@@ -48,7 +48,7 @@ class Content:
     voice: Media | None = None
     language: str = "en"
     edges: Edges = Edges()
-    parts: tuple[Part, ...] = ()
+    parts: tuple[Part, ...] | None = None  # None until the face has been placed
     face_set: str = "paper"
     moods: tuple[MoodSpan, ...] = ()
     blinking: float = 0.5
@@ -109,7 +109,7 @@ class Document:
     def use_photo(self, media: Media, photo: Photo) -> None:
         """Everything made from an older photo is cleared."""
         self._photo = photo
-        self.update(photo=media, edges=Edges(), parts=())
+        self.update(photo=media, edges=Edges(), parts=None)
         self.set_masks(None, None)
 
     def copy_voice(self, source: Path) -> Media:

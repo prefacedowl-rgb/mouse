@@ -149,10 +149,13 @@ class Screen(QWidget):
         self._column.setContentsMargins(0, 0, 0, 0)
         self._column.setSpacing(0)
 
-    def build(self, toolbar: QWidget, stage: QWidget, side: QWidget | None = None, bottom: QWidget | None = None) -> None:
+    def build(self, toolbar: QWidget, stage: QWidget, side: QWidget | None = None, bottom: QWidget | None = None,
+              left: QWidget | None = None) -> None:  # fmt: skip
         self._column.addWidget(toolbar)
         row = QHBoxLayout()
         row.setSpacing(0)
+        if left is not None:
+            row.addWidget(left)
         middle = QVBoxLayout()
         middle.setSpacing(0)
         middle.addWidget(stage, 1)

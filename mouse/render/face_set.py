@@ -9,6 +9,7 @@ from pathlib import Path
 import skia
 
 from mouse.core.errors import MouseError
+from mouse.core.paths import FACE_SETS
 from mouse.lipsync.timeline import SHAPES
 
 _TOKEN = re.compile(r"[MLHVQCZ]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?")
@@ -117,6 +118,7 @@ class Lid:
 @dataclass(frozen=True)
 class FaceSet:
     name: str
+    folder: str  # the name of its folder, which is how projects refer to it
     tints: dict[str, str]
     drawings: dict[str, Drawing]  # eye, ear, brow, and lips-A to lips-X
     lid: Lid
@@ -135,7 +137,21 @@ def _drawing(data: dict) -> Drawing:
     return Drawing(tuple(_layer(layer) for layer in data["layers"]), shadow)
 
 
-@lru_cache(maxsize=16)
+def face_set_names() -> list[str]:
+    """The design's four first, then any folders that were added."""
+    first = ["paper", "clay", "ink", "toon"]
+    found = sorted(folder.name for folder in FACE_SETS.iterdir() if folder.is_dir() and not folder.name.startswith("."))
+    return [name for name in first if name in found] + [name for name in found if name not in first]
+
+
+@lru_cache(maxsize=64)
+def find_face_set(name: str) -> "FaceSet":
+    if name not in face_set_names():  # the name may come from a project made by someone else
+        raise MouseError(f"The face set “{name}” isn’t on this computer.")
+    return load_face_set(FACE_SETS / name)
+
+
+@lru_cache(maxsize=64)
 def load_face_set(folder: Path) -> FaceSet:
     try:
         data = json.loads((folder / "face.json").read_text(encoding="utf-8"))
@@ -153,6 +169,6 @@ def load_face_set(folder: Path) -> FaceSet:
         eyelid = Lid(parse_path(lid["outline"]), lid["color"], lid["top"], lid["height"], lid["open"], lid["crease"],
                      lid["line"], lid.get("lash") and _layer(lid["lash"]))  # fmt: skip
         tints = {kind: parts[kind]["tint"] for kind in ("eye", "ear", "brow", "lips")}
-        return FaceSet(data["name"], tints, drawings, eyelid)
+        return FaceSet(data["name"], folder.name, tints, drawings, eyelid)
     except (KeyError, TypeError, ValueError) as error:
         raise MouseError(f"The face set “{folder.name}” has a mistake in its face.json ({error}).") from error

@@ -23,7 +23,9 @@ from mouse.core.document import Document  # noqa: E402
 from mouse.core.errors import Cancelled, MouseError  # noqa: E402
 from mouse.core.paths import data_folder  # noqa: E402
 from mouse.core.project_file import open_project  # noqa: E402
-from mouse.ui import cut_out, theme  # noqa: E402
+from mouse.lipsync.rhubarb import LipSync  # noqa: E402
+from mouse.lipsync.timeline import MouthTimeline  # noqa: E402
+from mouse.ui import cut_out, face_editor, theme  # noqa: E402
 from mouse.ui import window as window_module  # noqa: E402
 from mouse.ui.widgets import Button, Choice, Slider  # noqa: E402
 from mouse.ui.window import Window  # noqa: E402
@@ -58,6 +60,8 @@ def files(tmp_path):
 def window(application, tmp_path, monkeypatch):
     monkeypatch.setenv("MOUSE_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(cut_out, "find_mask", lambda photo, cancel: disc(photo.rgb.shape, 400, 300, 150))
+    monkeypatch.setattr(face_editor, "find_mouth_shapes", quick_lips)
+    monkeypatch.setattr(face_editor.ExcerptSound, "start", lambda *a: pytest.fail("tests must not make a sound"))
     monkeypatch.setattr(Window, "ask", lambda self, title, *rest: pytest.fail(f"unexpected question: {title}"))
     made = Window(Settings())
     made.show()
@@ -66,6 +70,11 @@ def window(application, tmp_path, monkeypatch):
     yield made
     made._drop_document()
     made.close()
+
+
+def quick_lips(wav, language, cancel=None):
+    length = soundfile.info(wav).frames
+    return LipSync(MouthTimeline.from_cues([(0, "X"), (0.4, "D"), (0.8, "X")], length, 16000))
 
 
 def until(ready, seconds=15):
@@ -122,6 +131,9 @@ def test_the_whole_way_from_photo_to_saved_and_back(window, files, tmp_path, mon
     target = tmp_path / "Můj hrnek कप"
     monkeypatch.setattr(window_module.QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
     window.cutout.next_button.click()
+    assert window.stack.currentWidget() is window.face
+    until(lambda: window.face.editor is not None)
+    window.face.next_button.click()
     until(lambda: window.stack.currentWidget() is window.home)
     saved = target.with_name(target.name + ".mouse")
     assert saved.is_file() and window.document is None and not any(data_folder("unsaved").iterdir())
@@ -130,7 +142,7 @@ def test_the_whole_way_from_photo_to_saved_and_back(window, files, tmp_path, mon
     window.home.cards[0].click()
     until(lambda: window.cutout.editor is not None)
     until(window.voice.next_button.isEnabled)
-    assert window.stack.currentWidget() is window.cutout and not window.document.is_changed
+    assert window.stack.currentWidget() is window.face and not window.document.is_changed
     assert window.cutout.smooth.value == 50 and window.document.painted[300, 400] == 0
     assert window.document.content.voice.name == "voice.wav" and window.document.content.photo.name == files[0].name
     window.close_project()  # nothing changed, so nothing is asked
@@ -452,3 +464,30 @@ def test_slider_with_arrow_keys_settles_once(application):
     assert slider.value == 15 and seen == []
     until(lambda: seen)
     assert seen == [10]
+
+
+def test_a_working_microphone_is_not_mistaken_for_a_broken_one(window, files, monkeypatch):
+    """A stand-in for the microphone that answers with Qt's own “no error” value."""
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtMultimedia import QAudioSource, QMediaDevices
+
+    from mouse.audio import recorder as module
+
+    if QMediaDevices.defaultAudioInput().isNull():
+        pytest.skip("this computer has no microphone")
+
+    class Quiet(QAudioSource):
+        def start(self):
+            self.stream = QBuffer(self)
+            self.stream.open(QBuffer.OpenModeFlag.ReadWrite)
+            return self.stream
+
+    monkeypatch.setattr(module, "QAudioSource", Quiet)
+    recorder, problems, started = module.Recorder(), [], []
+    recorder.failed.connect(problems.append)
+    recorder.started.connect(lambda: started.append(True))
+    recorder.start(files[0].with_name("voice-0123abcd.wav"))
+    assert recorder.is_recording and started and not problems
+    recorder._state_changed(recorder._source.state())  # “stopped”, without an error
+    assert recorder.is_recording and not problems
+    recorder.discard()

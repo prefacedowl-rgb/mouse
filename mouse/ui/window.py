@@ -24,6 +24,7 @@ from mouse.ui import theme
 from mouse.ui.add_photo import AddPhoto
 from mouse.ui.add_voice import AddVoice
 from mouse.ui.cut_out import CutOut
+from mouse.ui.face_editor import FaceScreen
 from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
 from mouse.ui.mac import hide_system_title
@@ -86,8 +87,8 @@ class Window(QWidget):
         self.setMinimumSize(1100, 700)
         self.title = TitleBar()
         self.stack = QStackedWidget()
-        self.home, self.photo, self.voice, self.cutout = Home(), AddPhoto(), AddVoice(), CutOut()
-        for screen in (self.home, self.photo, self.voice, self.cutout):
+        self.home, self.photo, self.voice, self.cutout, self.face = Home(), AddPhoto(), AddVoice(), CutOut(), FaceScreen()
+        for screen in (self.home, self.photo, self.voice, self.cutout, self.face):
             self.stack.addWidget(screen)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -113,7 +114,7 @@ class Window(QWidget):
         self.move(room.center() - QPoint(self.width() // 2, self.height() // 2))
 
     def _connect(self) -> None:
-        home, photo, voice, cutout = self.home, self.photo, self.voice, self.cutout
+        home, photo, voice, cutout, face = self.home, self.photo, self.voice, self.cutout, self.face
         home.new.connect(self.new_project)
         home.dropped.connect(self._dropped_on_home)
         home.open_file.connect(self.choose_project)
@@ -131,15 +132,21 @@ class Window(QWidget):
         voice.choose.connect(self.choose_voice)
         voice.next.connect(lambda: self.show_screen(cutout))
         cutout.back.connect(lambda: self.show_screen(voice))
-        cutout.next.connect(lambda: self.save(then=self.close_project))
-        for screen in (photo, voice, cutout):
+        cutout.next.connect(lambda: self.show_screen(face))
+        cutout.finished.connect(self._feed_face)
+        voice.ready.connect(self._feed_voice)
+        face.back.connect(self.close_project)
+        face.edit_cutout.connect(lambda: self.show_screen(cutout))
+        face.next.connect(lambda: self.save(then=self.close_project))
+        for screen in (photo, voice, cutout, face):
             screen.save.connect(lambda: self.save())
         voice.changed.connect(self._show_name)
         cutout.changed.connect(self._show_name)
+        face.changed.connect(self._show_name)
 
     def _make_actions(self) -> None:
         """The Mac's menu bar. On Windows the same shortcuts work, and the design shows no menu."""
-        keys, canvas = QKeySequence.StandardKey, self.cutout.canvas
+        keys = QKeySequence.StandardKey
 
         def action(label: str, run: Callable[[], None], shortcut=None) -> QAction:
             made = QAction(label, self)
@@ -153,12 +160,17 @@ class Window(QWidget):
             "File": [action("New", self.new_project, keys.New), action("Open…", self.choose_project, keys.Open), None,
                      action("Save", self.save, keys.Save), action("Save as…", self.save_as, "Ctrl+Shift+S"), None,
                      action("Back to projects", self.close_project, "Ctrl+Shift+H")],
-            "Edit": [action("Undo", lambda: self._do("undo"), "Ctrl+Z"), action("Redo", lambda: self._do("redo"), "Ctrl+Shift+Z" if MAC else "Ctrl+Y")],
-            "View": [action("Zoom in", lambda: self._zoom(lambda: canvas.zoom_by(1.25)), "Ctrl+="),
-                     action("Zoom out", lambda: self._zoom(lambda: canvas.zoom_by(1 / 1.25)), "Ctrl+-"),
-                     action("Fit photo to window", lambda: self._zoom(canvas.fit), "Ctrl+0"), None,
-                     action("Smaller brush", lambda: self._zoom(lambda: self.cutout.change_brush_size(-6)), "["),
-                     action("Bigger brush", lambda: self._zoom(lambda: self.cutout.change_brush_size(6)), "]")],
+            "Edit": [action("Undo", lambda: self._do("undo"), "Ctrl+Z"), action("Redo", lambda: self._do("redo"), "Ctrl+Shift+Z" if MAC else "Ctrl+Y"), None,
+                     action("Select the whole face", lambda: self._on_face(self.face.select_all), "Ctrl+A"),
+                     action("Duplicate part", lambda: self._on_face(self.face.duplicate), "Ctrl+D"),
+                     action("Delete part", lambda: self._on_face(self.face.delete)),
+                     action("Bring forward", lambda: self._on_face(lambda: self.face.restack(1)), "Ctrl+]"),
+                     action("Send back", lambda: self._on_face(lambda: self.face.restack(-1)), "Ctrl+[")],
+            "View": [action("Zoom in", lambda: self._zoom(1.25), "Ctrl+="),
+                     action("Zoom out", lambda: self._zoom(1 / 1.25), "Ctrl+-"),
+                     action("Fit photo to window", lambda: self._zoom(None), "Ctrl+0"), None,
+                     action("Smaller brush", lambda: self._brush(-6), "["),
+                     action("Bigger brush", lambda: self._brush(6), "]")],
             "Help": [action("Open log folder", self.open_logs)],
         }  # fmt: skip
         self._help = QMenu(self)
@@ -175,8 +187,17 @@ class Window(QWidget):
         if run is not None:
             run()
 
-    def _zoom(self, run: Callable[[], None]) -> None:
+    def _zoom(self, factor: float | None) -> None:
+        canvas = getattr(self.stack.currentWidget(), "canvas", None)
+        if canvas is not None and canvas.photo_size:
+            canvas.zoom_by(factor) if factor else canvas.fit()
+
+    def _brush(self, by: int) -> None:
         if self.stack.currentWidget() is self.cutout and self.cutout.canvas.can_paint:
+            self.cutout.change_brush_size(by)
+
+    def _on_face(self, run: Callable[[], None]) -> None:
+        if self.stack.currentWidget() is self.face:
             run()
 
     def _show_help(self) -> None:
@@ -193,7 +214,25 @@ class Window(QWidget):
         if current is not screen and current is not self.home:
             current.leave()
         self.stack.setCurrentWidget(screen)
+        self._feed_face()
         self._show_name()
+
+    def _feed_face(self) -> None:
+        """Give the Face Editor the newest cut-out and voice, once it is on screen and they are ready."""
+        if self.document is None or self.stack.currentWidget() is not self.face:
+            return
+        result = self.cutout.result
+        if result is None:
+            self.face.wait_for_object(self.document.photo().rgb)
+        else:
+            self.face.show_object(*result)
+        self._feed_voice()
+
+    def _feed_voice(self) -> None:
+        """This starts as soon as there is a voice, so that it is ready when the user gets to the face."""
+        if self.voice.current is not None:
+            media, voice = self.voice.current
+            self.face.use_voice(media, voice.wav)
 
     def show_home(self) -> None:
         self.home.show_projects([(path, self.settings.thumbnail(path)) for path in self.settings.recent])
@@ -202,7 +241,7 @@ class Window(QWidget):
     def _show_name(self) -> None:
         document = self.document if self.stack.currentWidget() is not self.home else None
         name = document.name if document else "Mouse" if MAC else ""
-        self.setWindowTitle(document.name if document else "Mouse")
+        self.setWindowTitle(f"{document.name}[*]" if document else "Mouse[*]")
         self.setWindowModified(bool(document and document.is_changed))
         self.title.show_name(name + ("  •  Not saved" if document and document.is_changed else ""))
 
@@ -219,11 +258,12 @@ class Window(QWidget):
         self.photo.show_document(document)
         self.voice.show_document(document)
         self.cutout.show_document(document)
+        self.face.show_document(document)
 
     def _drop_document(self) -> None:
         """Close the project and delete its working folder."""
         document, self.document = self.document, None
-        for screen in (self.voice, self.cutout):
+        for screen in (self.voice, self.cutout, self.face):
             screen.show_document(None)
         if self._lock is not None:
             self._lock.unlock()
@@ -304,7 +344,8 @@ class Window(QWidget):
         """Go to the first step that still needs something."""
         self._use(document)
         content = document.content
-        self.show_screen(self.photo if not content.photo else self.voice if not content.voice else self.cutout)
+        kept = document.painted is not None and document.painted.any()
+        self.show_screen(self.photo if not content.photo else self.voice if not content.voice else self.face if kept else self.cutout)
 
     def _open_failed(self, message: str) -> None:
         self._busy = None
@@ -476,6 +517,7 @@ class Window(QWidget):
         self.photo.show_document(self.document)
         self.voice.stage.show_photo(self.document.photo().rgb)
         self.cutout.show_document(self.document)
+        self.face.show_document(self.document)
         self._show_name()
 
     def choose_voice(self) -> None:

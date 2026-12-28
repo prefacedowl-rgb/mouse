@@ -37,7 +37,7 @@ def document(tmp_path, photo):
     mask[40:200, 60:260] = 255
     painted = mask.copy()
     painted[40:60, 60:80] = 90
-    parts = (replace(default_face(mask)[0], colour="#2F6468", tilt=12.5), *default_face(mask)[1:])
+    parts = (replace(default_face(mask)[0], colour="#2F6468", tilt=12.5, style="clay", opacity=0.4, corners=((0.1, 0), (0, -0.2), (0.05, 0), (0, 0))), *default_face(mask)[1:])
     document.update(voice=document.copy_voice(tmp_path / "můj hlas.wav"), language="hi", edges=Edges(0.004, 0.002, -0.003), parts=parts,
                     face_set="toon", moods=(MoodSpan(0, 1.25, "happy"), MoodSpan(1.25, 3, "sad")), blinking=0.1, bounce=0.0, seed=7)  # fmt: skip
     document.set_masks(mask, painted)
@@ -116,7 +116,9 @@ def set_photo(name):
     [set_photo("../photo.png"), set_photo("/etc/passwd"), set_photo("C:\\photo.png"), set_photo("photo.exe"), set_photo("photo/../../x.png"),
      set_photo("voice.wav"), set_photo("photo-12345678.png"), lambda d: d.update(version="2"), lambda d: d.update(version=0),
      lambda d: d.update(app="Other"), lambda d: d["face"]["parts"][0].update(x=float("nan")), lambda d: d["face"]["parts"][0].update(kind="nose"),
-     lambda d: d["face"]["parts"][0].update(size=1e9), lambda d: d["moods"][0].update(mood="joyful"), lambda d: d["moods"][0].update(end=-1),
+     lambda d: d["face"]["parts"][0].update(size=1e9), lambda d: d["face"]["parts"][0].update(corners=[[1, 2]]),
+     lambda d: d["face"]["parts"][0].update(corners=[[2, 0], [-2, 0], [0, 0], [0, 0]]), lambda d: d["face"]["parts"][0].update(style=5), lambda d: d["face"].update(parts=5),
+     lambda d: d["moods"][0].update(mood="joyful"), lambda d: d["moods"][0].update(end=-1),
      lambda d: d["sliders"].update(blinking=True), lambda d: d["edges"].update(grow=5), lambda d: d.update(face=[]), lambda d: d.update(seed=-1)],
 )  # fmt: skip
 def test_wrong_values_are_refused(document, tmp_path, change):
@@ -148,7 +150,7 @@ def test_damaged_files_are_refused(document, tmp_path):
     with pytest.raises(MouseError, match="could not be opened"):
         open_project(rewrite(good, photo__png=b"not a photo"), tmp_path / "again")
     with pytest.raises(MouseError, match="newer Mouse"):
-        open_project(rewrite(good, lambda d: d.update(version=3)), tmp_path / "again")
+        open_project(rewrite(good, lambda d: d.update(version=4)), tmp_path / "again")
     with pytest.raises(MouseError, match="not found"):
         open_project(tmp_path / "gone.mouse", tmp_path / "again")
     assert not (tmp_path / "again").exists()
@@ -191,7 +193,7 @@ def test_recovery_ignores_what_it_cannot_use(document, damage):
 
 def test_a_new_photo_clears_the_old_cutout(document, photo):
     document.use_photo(*document.copy_photo(photo))
-    assert document.painted is None and document.content.parts == () and document.content.voice is not None
+    assert document.painted is None and document.content.parts is None and document.content.voice is not None
 
 
 def test_unsupported_and_missing_files(document, tmp_path):

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,13 @@ from mouse.lipsync.timeline import MouthTimeline
 RATE = 16000
 SPEAKING = [(1.0, 1.4), (3.0, 3.4), (5.0, 5.4)]  # seconds; near the start, middle and end
 LENGTH = 6.21  # not a whole number of frames
+
+
+def pytest_collection_modifyitems(items):
+    """tools/run_tests.sh runs the two halves of a slow file side by side."""
+    half = os.environ.get("MOUSE_TEST_HALF")
+    if half:
+        items[:] = items[int(half) :: 2]
 
 
 @pytest.fixture(autouse=True)

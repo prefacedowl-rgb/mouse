@@ -35,6 +35,13 @@ class Button(QAbstractButton):
         if on_click:
             self.clicked.connect(lambda: on_click())
 
+    def show_hint(self, on: bool) -> None:
+        self._hides_hint = not on
+        self.updateGeometry()
+        self.update()
+
+    _hides_hint = False
+
     def _font(self):
         bold = {"hero": 700, "primary": 600, "field": 500}.get(self.kind, 600 if self.icon_name in {"back"} else 400)
         return font(16 if self.kind == "hero" else 14, bold)
@@ -42,7 +49,7 @@ class Button(QAbstractButton):
     def _parts(self) -> tuple[float, float, float, float, float]:
         """Widths: side padding, icon, gap, text, hint."""
         text = QFontMetricsF(self._font()).horizontalAdvance(self.text()) if self.text() else 0
-        hint = QFontMetricsF(font(12)).horizontalAdvance(self.hint) + 5 if self.hint else 0
+        hint = QFontMetricsF(font(12)).horizontalAdvance(self.hint) + 5 if self.hint and not self._hides_hint else 0
         icon = {"hero": 20, "field": 20}.get(self.kind, min(18, icon_size(self.icon_name))) if self.icon_name else 0
         gap = (10 if self.kind == "hero" else 7) if icon and text else 0
         return {"hero": 18, "primary": 12, "outline": 12}.get(self.kind, 10), icon, gap, text, hint
@@ -105,7 +112,7 @@ class Button(QAbstractButton):
             painter.setFont(self._font())
             painter.drawText(QRectF(x, box.top(), text + 2, box.height()), Qt.AlignmentFlag.AlignVCenter, self.text())
             x += text
-        if self.hint:
+        if hint:
             painter.setPen(QColor(t.mute))
             painter.setFont(font(12))
             painter.drawText(QRectF(x + 5, box.top(), hint + 2, box.height()), Qt.AlignmentFlag.AlignVCenter, self.hint)
@@ -515,11 +522,17 @@ class Note(QWidget):
 class Picker(QComboBox):
     """A drop-down list."""
 
-    def __init__(self, name: str, options: dict[str, str]):
+    def __init__(self, name: str, options: dict[str, str], strong: bool = False):
         super().__init__()
         self.setAccessibleName(name)
-        for key, label in options.items():
-            self.addItem(label, key)
+        self.setProperty("strong", strong)
+        self.show_options(options)
+
+    def show_options(self, options: dict[str, str]) -> None:
+        if options != {self.itemData(i): self.itemText(i) for i in range(self.count())}:
+            self.clear()
+            for key, label in options.items():
+                self.addItem(label, key)
 
     def pick(self, key: str) -> None:
         self.setCurrentIndex(max(0, self.findData(key)))
@@ -624,15 +637,15 @@ class Toolbar(Bar):
 
 
 class SidePanel(Bar):
-    """The design's 288 px column on the right. It scrolls when the window is small."""
+    """A column beside the stage: the design's 288 px one on the right, or another. It scrolls when the window is small."""
 
-    def __init__(self):
-        super().__init__("left")
-        self.setFixedWidth(288)
+    def __init__(self, width: int = 288, line: str = "left", margins: tuple[int, int, int, int] = (16, 16, 16, 16), spacing: int = 16):
+        super().__init__(line)
+        self.setFixedWidth(width)
         inside = QWidget()
         self.column = QVBoxLayout(inside)
-        self.column.setContentsMargins(16, 16, 16, 16)
-        self.column.setSpacing(16)
+        self.column.setContentsMargins(*margins)
+        self.column.setSpacing(spacing)
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
@@ -640,7 +653,7 @@ class SidePanel(Bar):
         area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         area.setWidget(inside)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(1, 0, 0, 0)
+        outer.setContentsMargins(*((1, 0, 0, 0) if line == "left" else (0, 0, 1, 0)))
         outer.addWidget(area)
 
     def add(self, *widgets: QWidget, spacing: int | None = None) -> None:

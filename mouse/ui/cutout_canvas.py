@@ -2,15 +2,15 @@
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
 from mouse.cutout.editor import Area
 from mouse.export.key_colour import KEY_COLOURS
-from mouse.ui.stage import PREVIEW_SIDE, Stage
+from mouse.ui.stage import PREVIEW_SIDE
 from mouse.ui.widgets import checkerboard, draw_mat
+from mouse.ui.zoom_canvas import ZoomCanvas
 
-SMALLEST_ZOOM, LARGEST_ZOOM = 0.5, 32.0
 GHOST = 0.3  # how strongly removed parts show
 BACKDROPS = ("checks", "white", "black", "green")
 
@@ -23,23 +23,16 @@ def draw_backdrop(painter: QPainter, box: QRectF, kind: str) -> None:
         painter.fillRect(box, QColor(*rgb))
 
 
-class CutoutCanvas(Stage):
+class CutoutCanvas(ZoomCanvas):
     stroke_started = Signal(QPointF)
     stroke_moved = Signal(QPointF)
     stroke_ended = Signal()
-    zoomed = Signal(int)  # percent; 100 fits the window
 
     def __init__(self):
         super().__init__("Cut-out")
-        self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAcceptDrops(False)
         self.backdrop, self.ghost, self.brush_size, self.can_paint = "checks", False, 40, False
         self._pixels: np.ndarray | None = None
-        self._zoom, self._middle = 1.0, QPointF(0.5, 0.5)  # the part of the photo in the middle of the stage
-        self._mouse: QPointF | None = None
-        self._painting = self._space = False
-        self._drag: QPointF | None = None
+        self._painting = False
 
     # Pictures
 
@@ -47,6 +40,7 @@ class CutoutCanvas(Stage):
         """The arrays may be painted on later: call update_area() to show it."""
         self._rgb, self._colours, self._mask = rgb, colours, mask
         height, width = mask.shape
+        self.photo_size = width, height
         if self._pixels is None or self._pixels.shape[:2] != mask.shape:
             self._pixels = np.empty((height, width, 4), np.uint8)
             self._image = _wrap(self._pixels)
@@ -56,7 +50,7 @@ class CutoutCanvas(Stage):
         self.update_area(Area(0, 0, width, height))
 
     def clear(self) -> None:
-        self._pixels = None
+        self._pixels = self.photo_size = None
         self.can_paint = self._painting = False
         self.fit()
 
@@ -79,56 +73,6 @@ class CutoutCanvas(Stage):
                 piece = self._pixels[rows.start * step : rows.stop * step, columns.start * step : columns.stop * step]
                 self._small[rows, columns] = cv2.resize(piece, size, interpolation=cv2.INTER_AREA)
         self.update()
-
-    # Zooming and moving
-
-    @property
-    def zoom_percent(self) -> int:
-        return round(self._zoom * 100)
-
-    def fit(self) -> None:
-        self._zoom, self._middle = 1.0, QPointF(0.5, 0.5)
-        self.zoomed.emit(100)
-        self.update()
-
-    def zoom_by(self, factor: float, at: QPointF | None = None) -> None:
-        """Zoom, keeping the point under `at` where it is."""
-        if self._pixels is None:
-            return
-        at = at or QRectF(self.rect()).center()
-        point = self.photo_point(at)
-        self._zoom = min(LARGEST_ZOOM, max(SMALLEST_ZOOM, self._zoom * factor))
-        if abs(self._zoom - 1) < 0.02:
-            self._zoom = 1.0
-        box, height, width = self.photo_box(), *self._mask.shape
-        now = QPointF(box.left() + point.x() / width * box.width(), box.top() + point.y() / height * box.height())
-        self.move_by(at - now)
-        self.zoomed.emit(self.zoom_percent)
-
-    def move_by(self, distance: QPointF) -> None:
-        if self._pixels is None:
-            return
-        box = self.photo_box()
-        x = self._middle.x() - distance.x() / box.width()
-        y = self._middle.y() - distance.y() / box.height()
-        self._middle = QPointF(min(1.0, max(0.0, x)), min(1.0, max(0.0, y)))
-        self.update()
-
-    def photo_box(self) -> QRectF:
-        """Where the photo is on the stage now."""
-        height, width = self._mask.shape
-        whole = self.fitted(width, height)
-        w, h = whole.width() * self._zoom, whole.height() * self._zoom
-        return QRectF(whole.center().x() - self._middle.x() * w, whole.center().y() - self._middle.y() * h, w, h)
-
-    def photo_point(self, position: QPointF) -> QPointF:
-        """A place on the stage, in photo pixels."""
-        box, (height, width) = self.photo_box(), self._mask.shape
-        return QPointF((position.x() - box.left()) / box.width() * width, (position.y() - box.top()) / box.height() * height)
-
-    @property
-    def pixels_per_point(self) -> float:
-        return self._mask.shape[1] / self.photo_box().width()
 
     # Drawing
 
@@ -153,89 +97,32 @@ class CutoutCanvas(Stage):
                 painter.setPen(QPen(QColor(colour), width))
                 painter.drawEllipse(self._mouse, half, half)
 
-    # Mouse, touchpad and keys
+    # The brush
 
-    def mousePressEvent(self, event) -> None:
-        if self._pixels is None:
-            return
-        moving = event.button() == Qt.MouseButton.MiddleButton or self._space
-        if moving:
-            self._drag = event.position()
-        elif event.button() == Qt.MouseButton.LeftButton and self.can_paint:
+    def press_tool(self, event) -> None:
+        if self.can_paint:
             self._painting = True
             self.stroke_started.emit(self.photo_point(event.position()))
-        self._show_cursor()
 
-    def mouseMoveEvent(self, event) -> None:
-        self._mouse = event.position()
-        if self._drag is not None:
-            self.move_by(event.position() - self._drag)
-            self._drag = event.position()
-        elif self._painting:
+    def move_tool(self, event) -> None:
+        if self._painting:
             self.stroke_moved.emit(self.photo_point(event.position()))
-        self._show_cursor()
-        self.update()
 
-    def mouseReleaseEvent(self, event) -> None:
-        self._drag = None
-        if self._painting and event.button() == Qt.MouseButton.LeftButton:
+    def release_tool(self, event) -> None:
+        if self._painting:
             self._painting = False
             self.stroke_ended.emit()
-        self._show_cursor()
 
-    def leaveEvent(self, event) -> None:
-        self._mouse = None
-        self.update()
+    @property
+    def is_using_tool(self) -> bool:
+        return self._painting
 
-    def _show_cursor(self) -> None:
-        shapes = Qt.CursorShape
-        if self._drag is not None:
-            self.setCursor(shapes.ClosedHandCursor)
-        elif self._space:
-            self.setCursor(shapes.OpenHandCursor)
-        else:
-            self.setCursor(shapes.BlankCursor if self.can_paint else shapes.ArrowCursor)
-
-    def wheelEvent(self, event) -> None:
-        zooming = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
-        if event.pixelDelta().isNull() or zooming:
-            self.zoom_by(1.0015 ** event.angleDelta().y(), event.position())
-        else:
-            self.move_by(QPointF(event.pixelDelta()))
-
-    def event(self, event) -> bool:
-        if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
-            self.zoom_by(1 + event.value(), event.position())
-            return True
-        return super().event(event)
-
-    def keyPressEvent(self, event) -> None:
-        steps = {Qt.Key.Key_Left: (40, 0), Qt.Key.Key_Right: (-40, 0), Qt.Key.Key_Up: (0, 40), Qt.Key.Key_Down: (0, -40)}
-        if event.key() == Qt.Key.Key_Space:
-            if not event.isAutoRepeat() and not self._painting:
-                self._space = True
-                self._show_cursor()
-                self.update()
-        elif event.key() in steps:
-            self.move_by(QPointF(*steps[event.key()]))
-        else:
-            super().keyPressEvent(event)
-
-    def keyReleaseEvent(self, event) -> None:
-        if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
-            self._space = False
-            self._show_cursor()
-            self.update()
-        else:
-            super().keyReleaseEvent(event)
+    def tool_cursor(self) -> Qt.CursorShape:
+        return Qt.CursorShape.BlankCursor if self.can_paint else Qt.CursorShape.ArrowCursor
 
     def enterEvent(self, event) -> None:
         if self.can_paint:
             self.setFocus(Qt.FocusReason.MouseFocusReason)  # so that holding Space works straight away
-
-    def focusOutEvent(self, event) -> None:
-        self._space = False
-        super().focusOutEvent(event)
 
 
 def compose(rgb: np.ndarray, colours: np.ndarray, mask: np.ndarray, ghost: bool) -> np.ndarray:

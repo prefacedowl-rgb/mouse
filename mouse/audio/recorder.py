@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QMicrophonePermission, QObject, Qt, Signal
-from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSource, QMediaDevices
+from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices, QtAudio
 
 RATE = 48000
 REFUSED = (
@@ -66,7 +66,7 @@ class Recorder(QObject):
         self._source = QAudioSource(device, wanted, self)
         self._source.stateChanged.connect(self._state_changed)
         self._stream = self._source.start()
-        if self._source.error() != QAudio.Error.NoError or self._stream is None:
+        if self._source.error() != QtAudio.Error.NoError or self._stream is None:
             self._give_up("The microphone could not be started. Close other apps that use it, then try again.")
             return
         self._stream.readyRead.connect(lambda: self.receive(self._stream.readAll().data()))
@@ -117,8 +117,8 @@ class Recorder(QObject):
         if path is not None:
             path.unlink(missing_ok=True)
 
-    def _state_changed(self, state: QAudio.State) -> None:
-        if self._source is not None and state == QAudio.State.StoppedState and self._source.error() != QAudio.Error.NoError:
+    def _state_changed(self, state: QtAudio.State) -> None:
+        if self._source is not None and state == QtAudio.State.StoppedState and self._source.error() != QtAudio.Error.NoError:
             self._give_up("The microphone stopped. Check that it is still plugged in, then try again.")
 
     def _give_up(self, message: str) -> None:

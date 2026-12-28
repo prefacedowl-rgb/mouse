@@ -19,15 +19,15 @@ def clock(seconds: float, tenths: bool = True) -> str:
     return f"{int(hours)}:{int(minutes):02d}:{tail}" if hours else f"{int(minutes)}:{tail}"
 
 
-class PlayerBar(Bar):
-    failed = Signal(str)
+class SoundBar(Bar):
+    """What all bottom bars share."""
 
-    def __init__(self):
+    def __init__(self, play: str, stop: str):
         super().__init__("top")
         self.setFixedHeight(100)
-        self.button = Button("Play the voice", "play", "hero", on_click=self.toggle)
+        self._labels = play, stop
+        self.button = Button(play, "play", "hero")
         self.wave = Wave()
-        self.wave.moved.connect(self._seek)
         self._name, self._clock = text("", 13, mute=True), text("", 13, mute=True)
         self._clock.setFont(theme.numbers(13))
         under = QHBoxLayout()
@@ -45,6 +45,30 @@ class PlayerBar(Bar):
         row.setSpacing(20)
         row.addWidget(self.button)
         row.addLayout(side, 1)
+
+    def say(self, name: str, time: str) -> None:
+        self._name.setText(name)
+        self._clock.setText(time)
+
+    def show_time(self, time: str) -> None:
+        self._clock.setText(time)
+
+    def show_playing(self, playing: bool) -> None:
+        self.button.icon_name = "stop" if playing else "play"
+        self.button.setText(self._labels[playing])
+        self.button.setAccessibleName(self.button.text())
+        self.button.update()
+
+
+class PlayerBar(SoundBar):
+    """Plays a whole recording."""
+
+    failed = Signal(str)
+
+    def __init__(self):
+        super().__init__("Play the voice", "Stop the voice")
+        self.button.clicked.connect(self.toggle)
+        self.wave.moved.connect(self._seek)
         self._seconds = 0.0
         self._player: QMediaPlayer | None = None
 
@@ -84,11 +108,7 @@ class PlayerBar(Bar):
         return self._player is not None and self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
 
     def _state_changed(self) -> None:
-        playing = self._is_playing()
-        self.button.icon_name = "stop" if playing else "play"
-        self.button.setText("Stop the voice" if playing else "Play the voice")
-        self.button.setAccessibleName(self.button.text())
-        self.button.update()
+        self.show_playing(self._is_playing())
 
     def _seek(self, part: float) -> None:
         if self._player is not None:
@@ -98,4 +118,4 @@ class PlayerBar(Bar):
     def _moved(self, milliseconds: int) -> None:
         seconds = min(self._seconds, milliseconds / 1000)
         self.wave.set_part(seconds / self._seconds if self._seconds else 0)
-        self._clock.setText(f"{clock(seconds)} of {clock(self._seconds, False)}")
+        self.show_time(f"{clock(seconds)} of {clock(self._seconds, False)}")

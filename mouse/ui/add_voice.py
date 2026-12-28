@@ -24,11 +24,13 @@ class AddVoice(Screen):
     next = Signal()
     save = Signal()
     changed = Signal()
+    ready = Signal()  # `current` has a recording that can be used
 
     def __init__(self):
         super().__init__()
         self._document: Document | None = None
         self._task: Task | None = None
+        self.current: tuple[Media, Voice] | None = None
         self.next_button = Button("Next: cut out", "next", "primary", icon_after=True, on_click=self.next.emit)
         self.save_button = Button("Save", "save", on_click=self.save.emit)
         toolbar = Toolbar(Button("Photo", "back", on_click=self.back.emit), "line", self.save_button, "space", self.next_button)
@@ -58,7 +60,7 @@ class AddVoice(Screen):
 
     def show_document(self, document: Document | None) -> None:
         self._stop()
-        self._document = document
+        self._document, self.current = document, None
         if document is None:
             return
         self.stage.show_photo(document.photo().rgb if document.content.photo else None)
@@ -127,8 +129,10 @@ class AddVoice(Screen):
     def _use(self, result) -> None:
         media, voice = result
         self._document.update(voice=media)
+        self.current = media, voice
         self.changed.emit()
         self._show_voice(media, voice)
+        self.ready.emit()
 
     def _failed(self, message: str) -> None:
         self._go_back()

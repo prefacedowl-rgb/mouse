@@ -3,7 +3,8 @@
 A .mouse file is a zip holding project.json, the photo, the recording, and the
 cut-out: the mask that was found, and the same mask after painting.
 Version 2 added the cut-out. Files without one still open, and the cut-out
-step then runs for them.
+step then runs for them. Version 3 added four-corner tilt, opacity, and parts
+from different face sets.
 """
 
 import json
@@ -22,14 +23,16 @@ import numpy as np
 from mouse.animation.moods import MOODS, MoodSpan
 from mouse.core.document import FILE_NAME, PHOTO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
 from mouse.core.errors import MouseError
+from mouse.core.placing import can_be_drawn
 from mouse.core.project import Part, object_box
 
-VERSION = 2
+VERSION = 3
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
 SLIDERS = ("blinking", "brow_movement", "ear_wiggle", "bounce")
 SPARE_BYTES = 50_000_000
+MOST_PARTS = 1000
 
 
 class _Wrong(ValueError):
@@ -42,7 +45,7 @@ def content_to_json(content: Content) -> dict:
         "voice": asdict(content.voice) if content.voice else None,
         "language": content.language,
         "edges": asdict(content.edges),
-        "face": {"set": content.face_set, "parts": [asdict(part) for part in content.parts]},
+        "face": {"set": content.face_set, "parts": None if content.parts is None else [asdict(part) for part in content.parts]},
         "moods": [asdict(mood) for mood in content.moods],
         "sliders": {name: getattr(content, name) for name in SLIDERS},
         "seed": content.seed,
@@ -62,7 +65,7 @@ def content_from_json(data: dict) -> Content:
         voice=_media(data.get("voice"), "voice", VOICE_TYPES),
         language=_text(_get(data, "language", str, "en"), 20),
         edges=Edges(_number(edges, "smooth", 0, 0.2, 0), _number(edges, "feather", 0, 0.2, 0), _number(edges, "grow", -0.2, 0.2, 0)),
-        parts=tuple(_part(item) for item in _get(face, "parts", list, [])),
+        parts=_parts(face.get("parts"), data.get("version", VERSION)),
         face_set=_text(_get(face, "set", str, "paper"), 100),
         moods=moods,
         seed=seed,
@@ -101,18 +104,39 @@ def _media(data, kind: str, types: tuple[str, ...]) -> Media | None:
     return Media(file, name)
 
 
+def _parts(data, version) -> tuple[Part, ...] | None:
+    if data is None or (data == [] and version < 3):  # before version 3, an empty list meant "not placed yet"
+        return None
+    if not isinstance(data, list) or len(data) > MOST_PARTS:
+        raise _Wrong("parts")
+    return tuple(_part(item) for item in data)
+
+
 def _part(data) -> Part:
     if not isinstance(data, dict) or data.get("kind") not in {"eye", "ear", "brow", "lips"} or data.get("side") not in {"L", "R", ""}:
         raise _Wrong("part")
     colour = data.get("colour")
     if colour is not None and not (isinstance(colour, str) and len(colour) == 7 and colour[0] == "#" and _is_hex(colour[1:])):
         raise _Wrong("colour")
-    return Part(
+    style = data.get("style")
+    if style is not None and not isinstance(style, str):
+        raise _Wrong("style")
+    part = Part(
         data["kind"], data["side"],
         _number(data, "x", -5, 5, 0.5), _number(data, "y", -5, 5, 0.5), _number(data, "size", 0.01, 100, 1),
         _number(data, "turn", -3600, 3600, 0), _number(data, "tilt", -90, 90, 0), _number(data, "lean", -90, 90, 0),
         _get(data, "flip", bool, False), colour, _number(data, "shadow", 0, 1, 0.45), _number(data, "blend", 0, 1, 0.08),
+        _number(data, "opacity", 0, 1, 1.0), style and _text(style, 100), _corners(data.get("corners", [])),
     )  # fmt: skip
+    if not can_be_drawn(part):
+        raise _Wrong("corners")
+    return part
+
+
+def _corners(data) -> tuple[tuple[float, float], ...]:
+    if not isinstance(data, list) or len(data) not in {0, 4} or any(not isinstance(c, list) or len(c) != 2 for c in data):
+        raise _Wrong("corners")
+    return tuple(tuple(_number({"corner": value}, "corner", -10, 10, 0) for value in corner) for corner in data)
 
 
 def _is_hex(text: str) -> bool:

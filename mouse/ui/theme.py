@@ -2,6 +2,7 @@
 
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
@@ -64,6 +65,17 @@ def load_fonts() -> None:
             raise RuntimeError(f"font {name} could not be loaded")
 
 
+@lru_cache(maxsize=1)
+def _accessibility() -> tuple:
+    hints = QApplication.styleHints()
+    return hints, hints.accessibility()  # keep both: the second breaks, and can crash the app, once the first is gone
+
+
+def reduced_motion() -> bool:
+    """Whether the computer is set to show less movement."""
+    return _accessibility()[1].motionPreference() == Qt.MotionPreference.ReducedMotion
+
+
 def follow_system(application: QApplication) -> None:
     """Use the computer's light or dark setting, and change along with it."""
     hints = application.styleHints()
@@ -96,6 +108,7 @@ def _style(t: Theme) -> str:
     QScrollBar::handle:vertical {{ background: {t.track}; border-radius: 3px; min-height: 30px; margin: 2px; }}
     QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; height: 0; }}
     QComboBox {{ height: 40px; padding: 0 10px; border: 1px solid {t.track}; border-radius: 10px; background: {t.panel}; }}
+    QComboBox[strong="true"] {{ height: 41px; border: 1.5px solid {t.ink}; font-size: 16px; font-weight: 700; }}
     QComboBox::drop-down {{ border: 0; width: 28px; }}
     QComboBox::down-arrow {{ image: none; }}
     QComboBox QAbstractItemView {{ background: {t.panel}; border: 1px solid {t.line}; padding: 4px; outline: 0; }}

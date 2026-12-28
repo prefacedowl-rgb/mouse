@@ -62,6 +62,9 @@ class Look:
     ear_turn: float
 
 
+STILL = Look(Pose(), "X", 0, 0, 0, 0, 0, (0, 0), 0, 0, 0)  # a calm face, not moving
+
+
 class Motion:
     def __init__(self, project: Project):
         self._project = project
