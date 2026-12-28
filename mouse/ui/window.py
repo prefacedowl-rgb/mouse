@@ -85,7 +85,8 @@ def hide_system_title(window: QWidget) -> None:
     """QWidget always turns the title back on, so this has to be told to the window underneath it."""
     window.winId()  # makes it
     handle = window.windowHandle()
-    handle.setFlags(handle.flags() & ~Qt.WindowType.WindowTitleHint)
+    # Python's ~ also drops the highest flags, such as CustomizeWindowHint, so this uses plain numbers.
+    handle.setFlags(Qt.WindowType(handle.flags().value & ~Qt.WindowType.WindowTitleHint.value))
 
 
 class Window(QWidget):
