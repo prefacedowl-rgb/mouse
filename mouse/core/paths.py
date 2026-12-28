@@ -1,8 +1,10 @@
 """Where Mouse keeps things. Works from source and inside a packaged app."""
 
+import filecmp
 import os
 import shutil
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from mouse.core.errors import MouseError
@@ -25,15 +27,20 @@ def program(name: str) -> Path:
     raise MouseError(f"A part of Mouse is missing ({bundled.name}). Install Mouse again.")
 
 
+@lru_cache(maxsize=1)
 def _plain(path: Path) -> Path:
-    """The same file by its short Windows name, if needed: Rhubarb can't find its own files under, say, Hindi folder names."""
+    """Rhubarb can't open its own files under, say, a Hindi folder name. Then use a copy in a folder with a plain name."""
     if str(path).isascii():
         return path
-    import ctypes
-
-    short = ctypes.create_unicode_buffer(1024)
-    length = ctypes.windll.kernel32.GetShortPathNameW(str(path), short, len(short))
-    return Path(short.value) if 0 < length < len(short) else path
+    copy = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Mouse" / "rhubarb"
+    for file in (path, *(item for item in (path.parent / "res").rglob("*") if item.is_file())):
+        target = copy / file.relative_to(path.parent)
+        if not target.is_file() or not filecmp.cmp(file, target, shallow=False):  # another user could have changed it
+            target.parent.mkdir(parents=True, exist_ok=True)
+            unfinished = target.with_name(f"{target.name}.{os.getpid()}.part")
+            shutil.copyfile(file, unfinished)
+            os.replace(unfinished, target)
+    return copy / path.name
 
 
 def data_folder(kind: str = "") -> Path:
