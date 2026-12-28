@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.11", cache: pip }
       - uses: actions/cache@v6
-        with: { path: out/downloads, key: programs-${{ hashFiles('build_app/get_parts.py') }} }
+        with: { path: out/downloads, key: "programs-${{ hashFiles('build_app/get_parts.py') }}" }
       - run: pip install -r requirements-dev.txt
       - run: python build_app/get_parts.py programs
       - run: python -m pytest -q --durations=8
