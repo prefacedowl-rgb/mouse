@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from mouse.audio.convert import convert_for_analysis
 from mouse.animation.moods import MOODS, MoodSpan
@@ -22,6 +23,9 @@ from mouse.core.errors import Cancelled, MouseError
 from mouse.core.paths import FACE_SETS
 from mouse.core.photo import load_photo
 from mouse.core.project import Project, default_face
+from mouse.core.project_file import open_project
+from mouse.cutout.edges import clean_edge_colours
+from mouse.cutout.mask import adjust_edges
 from mouse.cutout.service import cut_out
 from mouse.export.exporter import SPARE_BYTES, estimate_size, export_video, frame_count, free_space
 from mouse.export.formats import FORMATS
@@ -54,8 +58,9 @@ def _moods(text: str, seconds: float) -> tuple[MoodSpan, ...]:
 
 def _arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mouse", description="Make any object talk.")
-    parser.add_argument("--photo", type=Path, required=True)
-    parser.add_argument("--audio", type=Path, required=True)
+    parser.add_argument("--project", type=Path, help="a .mouse file saved by the app, instead of --photo and --audio")
+    parser.add_argument("--photo", type=Path)
+    parser.add_argument("--audio", type=Path)
     parser.add_argument("--out", type=Path, required=True, nargs="+", help="files ending in .mov, .webm, .mp4 or .png")
     parser.add_argument("--language", default="en", help="en for English; anything else works by sound alone")
     parser.add_argument("--face", default="paper", choices=sorted(p.name for p in FACE_SETS.iterdir() if p.is_dir()))
@@ -92,11 +97,33 @@ def run(options: argparse.Namespace) -> None:
         raise MouseError("Blink, brows, ears and bounce must be 0 to 100, and sizes must be more than 0.")
     if options.seed < 0:
         raise MouseError("The seed must be 0 or more.")
+    if options.project:
+        with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
+            document = open_project(options.project, Path(folder) / "project")
+            if not document.content.photo or not document.content.voice:
+                raise MouseError("This project needs a photo and a voice first. Add them in the app.")
+            options.audio = document.media_path(document.content.voice)
+            options.language = document.content.language
+            if document.painted is None:
+                _make(options, *cut_out(document.photo()))
+            elif not document.painted.any():
+                raise MouseError("Nothing is kept in this project’s cut-out. Fix it in the app first.")
+            else:
+                edges = document.content.edges
+                mask = adjust_edges(document.painted, edges.smooth, edges.feather, edges.grow)
+                _make(options, clean_edge_colours(document.photo().rgb, mask), mask)
+        return
+    if not options.photo or not options.audio:
+        raise MouseError("Give a --photo and an --audio file, or a --project saved by the app.")
     photo = load_photo(options.photo)
     if photo.is_small:
         print("Note: this photo is small, so the video may look soft.")
     print("Cutting out the object…", flush=True)
-    rgb, mask = cut_out(photo)
+    _make(options, *cut_out(photo))
+
+
+def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray) -> None:
+    sliders = {name: getattr(options, name) for name in SLIDERS}
     with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
         wav = Path(folder) / "voice.wav"
         convert_for_analysis(options.audio, wav)

@@ -10,6 +10,7 @@ from mouse.core.errors import MouseError
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 FACE_SETS = ROOT / "assets" / "face_sets"
 MODELS = ROOT / "assets" / "models"
+FONTS = ROOT / "assets" / "fonts"
 
 
 def program(name: str) -> Path:
@@ -22,6 +23,19 @@ def program(name: str) -> Path:
     if found:
         return Path(found)
     raise MouseError(f"A part of Mouse is missing ({bundled.name}). Install Mouse again.")
+
+
+def data_folder(kind: str = "") -> Path:
+    """For things that must be kept: settings, logs and unsaved work."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "Mouse"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "Mouse"
+    else:
+        base = Path.home() / ".local" / "share" / "mouse"
+    folder = Path(os.environ.get("MOUSE_DATA", base)) / kind
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def cache_folder(kind: str) -> Path:

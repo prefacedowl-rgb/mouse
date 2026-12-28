@@ -1,0 +1,69 @@
+"""Slow work away from the window's own thread, so the window never freezes."""
+
+import logging
+import threading
+from collections.abc import Callable
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+
+from mouse.app.logs import PROBLEM
+from mouse.core.errors import Cancelled, MouseError
+
+log = logging.getLogger(__name__)
+_running: set["Task"] = set()
+
+
+class Task(QObject):
+    """Runs work(task) in the background. All signals arrive on the window's thread.
+
+    After stop(), neither `done` nor `failed` is sent.
+    """
+
+    done = Signal(object)
+    failed = Signal(str)
+    _ended = Signal(object, object)
+
+    def __init__(self, work: Callable[["Task"], object]):
+        super().__init__()
+        self._work = work
+        self.cancel = threading.Event()
+        self._ended.connect(self._report)
+
+    def start(self) -> "Task":
+        _running.add(self)
+        QThreadPool.globalInstance().start(QRunnable.create(self._run))
+        return self
+
+    def stop(self) -> None:
+        self.cancel.set()
+
+    def _run(self) -> None:
+        result = problem = None
+        try:
+            result = self._work(self)
+        except Cancelled:
+            self.cancel.set()
+        except MouseError as error:
+            log.warning("%s", error)
+            problem = str(error)
+        except Exception:
+            log.exception("unexpected error in the background")
+            problem = PROBLEM
+        self._ended.emit(result, problem)
+
+    @Slot(object, object)
+    def _report(self, result, problem) -> None:
+        _running.discard(self)
+        if self.cancel.is_set():
+            return
+        if problem is None:
+            self.done.emit(result)
+        else:
+            self.failed.emit(problem)
+
+
+def stop_all() -> None:
+    """For closing the app: ask everything to stop, and wait for it."""
+    for task in list(_running):
+        task.stop()
+    QThreadPool.globalInstance().waitForDone(10_000)

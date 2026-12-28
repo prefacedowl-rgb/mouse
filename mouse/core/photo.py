@@ -10,6 +10,7 @@ from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 from mouse.core.errors import MouseError
 
 SMALL_SIDE_WARNING = 500
+LONGEST_SIDE = 4096  # sharp enough for 4K video; bigger photos are shrunk to this
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,10 @@ def load_photo(path: Path) -> Photo:
         raise MouseError(f"The photo “{path}” was not found. Check the name and folder.") from None
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError):
         raise MouseError(f"“{path.name}” could not be opened. It may be damaged. Try another photo.") from None
-    rgba = np.asarray(image.convert("RGBA"))
+    image = image.convert("RGBA")
+    if max(image.size) > LONGEST_SIDE:
+        image.thumbnail((LONGEST_SIDE, LONGEST_SIDE), Image.Resampling.LANCZOS, reducing_gap=3)
+    rgba = np.asarray(image)
     alpha = rgba[..., 3]
     # A few stray see-through pixels do not make a cut-out.
     has_cutout = float((alpha < 128).mean()) > 0.005

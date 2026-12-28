@@ -10,7 +10,9 @@ A desktop app for Windows and Mac that makes any object talk.
 | Transparent video from the command line, with lip sync (includes M1) | Done |
 | M2: blinks, glances, eyebrows, ears, moods | Done |
 | M3: long recordings (splitting, one-hour tests) | Done |
-| App window, Cut Out screen, Face Editor, timeline, export screens | Not started |
+| M4: app window, Home, Add Photo, Add Voice, Cut Out screen, projects | Done |
+| M5: Face Editor, live preview, Test the voice | In progress |
+| Timeline, export screens | Not started |
 
 ## Set up (Mac)
 
@@ -20,7 +22,21 @@ A desktop app for Windows and Mac that makes any object talk.
 Rhubarb goes in `bin/macos/` and the models in `assets/models/`. They are too
 large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
 
-## Make a talking object
+## Open the app
+
+    .venv/bin/python -m mouse
+
+Add a photo, add a voice, fix the cut-out, then save it as a `.mouse` project.
+Placing the face comes next, in M5. Until then, turn a saved project into a video with:
+
+    .venv/bin/python -m mouse.cli --project "My box.mouse" --out talk.mp4
+
+A `.mouse` file is a zip with the photo and recording exactly as they were, the
+cut-out before and after painting, and the settings. Unsaved work is kept every
+30 seconds in `~/Library/Application Support/Mouse/unsaved` (on Windows
+`%APPDATA%\Mouse\unsaved`) and offered again after a crash. Logs are next to it.
+
+## Make a talking object from the command line
 
     .venv/bin/python -m mouse.cli --photo samples/box.jpg --audio samples/voice.wav --out out/talk.mov out/talk.webm out/talk.mp4
 

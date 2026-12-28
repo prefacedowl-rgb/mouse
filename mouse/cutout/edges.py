@@ -12,16 +12,28 @@ import numpy as np
 POWER = 3
 
 
-def clean_edge_colours(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """Return the photo with object colours at the edges. Solid pixels are unchanged."""
-    side = min(mask.shape)
+def clean_edge_colours(rgb: np.ndarray, mask: np.ndarray, side: int | None = None) -> np.ndarray:
+    """Return the photo with object colours at the edges. Solid pixels are unchanged.
+
+    When given only a piece of the photo, `side` is the whole photo's shorter side.
+    """
+    side = side or min(mask.shape)
     image = rgb.astype(np.float32) / 255
     alpha = (mask.astype(np.float32) / 255)[..., None]
-    wide, narrow = max(3, side // 12) | 1, max(3, side // 170) | 1
+    wide, narrow = _sizes(side)
     front, back = _estimate(image, image, image, alpha, wide)
     front, _ = _estimate(image, front, back, alpha, narrow)
     cleaned = np.rint(front * 255).astype(np.uint8)
     return np.where(mask[..., None] == 255, rgb, cleaned)
+
+
+def _sizes(side: int) -> tuple[int, int]:
+    return max(3, side // 12) | 1, max(3, side // 170) | 1
+
+
+def clean_reach(side: int) -> int:
+    """How many pixels away a change to the mask can still change a colour."""
+    return sum(_sizes(side)) // 2 + 2
 
 
 def _estimate(image, front, back, alpha, size):

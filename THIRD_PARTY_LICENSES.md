@@ -9,11 +9,21 @@
 | IS-Net general use (`isnet-general-use.onnx`): comparison only, not used by the app | n/a | Code: Apache-2.0. Weights: no separate licence found | [rembg release v0.0.0](https://github.com/danielgatis/rembg/releases/tag/v0.0.0), from [DIS](https://github.com/xuebinqin/DIS) | `60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a` |
 | FFmpeg | 9.1 (Homebrew), development only | **GPL** build. Not to be shipped; the app needs an LGPL build | already on the development Mac | n/a |
 
+## Fonts
+
+Both are from Google Fonts, commit `d50d12f162efc7bde4ce60f64b03949c56c9f317`. The SIL Open Font
+License 1.1 allows including them in an app you sell. The fonts can't be sold on their own.
+
+| Font | Source | Licence | SHA-256 |
+|---|---|---|---|
+| Atkinson Hyperlegible Next | [google/fonts](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegiblenext) | OFL 1.1 (`assets/fonts/AtkinsonHyperlegibleNext-OFL.txt`) | `5a455d1cfa099b601ab70751bb9673e8fe1854dc4500c80e1a220d0d75e31745` |
+| DynaPuff | [google/fonts](https://github.com/google/fonts/tree/main/ofl/dynapuff) | OFL 1.1 (`assets/fonts/DynaPuff-OFL.txt`) | `c3752fc6dd8aaa46a88637f061a9a4e6ab44c02c5f0afd65528b91ae8ff6f948` |
+
 ## Python packages
 
 | Package | Licence |
 |---|---|
-| PySide6 | LGPL-3.0 (or GPL) |
+| PySide6, including the FFmpeg inside Qt Multimedia (LGPL-2.1 or later), used to play recordings | LGPL-3.0 (or GPL) |
 | skia-python, soundfile, NumPy, SciPy | BSD-style |
 | OpenCV | Apache-2.0 |
 | ONNX Runtime, pytest | MIT |

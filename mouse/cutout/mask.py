@@ -4,11 +4,15 @@ import cv2
 import numpy as np
 
 
-def adjust_edges(mask: np.ndarray, smooth: float = 0, feather: float = 0, grow: float = 0) -> np.ndarray:
-    """Smooth bumps, then grow (or shrink, if negative), then feather. All zero changes nothing."""
+def adjust_edges(mask: np.ndarray, smooth: float = 0, feather: float = 0, grow: float = 0,
+                 side: int | None = None) -> np.ndarray:  # fmt: skip
+    """Smooth bumps, then grow (or shrink, if negative), then feather. All zero changes nothing.
+
+    When `mask` is only a piece of the photo, `side` is the whole photo's shorter side.
+    """
     if not (smooth or feather or grow):
         return mask
-    side = min(mask.shape)
+    side = side or min(mask.shape)
     soft = mask.astype(np.float32) / 255
     if smooth:
         # Blur away the bumps, then steepen the edge back to about its old sharpness.
@@ -27,3 +31,8 @@ def adjust_edges(mask: np.ndarray, smooth: float = 0, feather: float = 0, grow: 
 
 def _blur(image: np.ndarray, sigma: float) -> np.ndarray:
     return cv2.GaussianBlur(image, (0, 0), sigma, borderType=cv2.BORDER_REPLICATE)
+
+
+def edge_reach(side: int, smooth: float, feather: float, grow: float) -> int:
+    """How many pixels away a change to the mask can still be felt."""
+    return int(np.ceil(4 * side * (smooth + feather) + abs(grow) * side)) + 4 if smooth or feather or grow else 0
