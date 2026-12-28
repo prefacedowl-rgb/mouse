@@ -12,7 +12,7 @@ from mouse.cutout.model import has_clear_object
 from mouse.cutout.service import find_mask, look_closer, look_inside
 from mouse.ui.cutout_canvas import BACKDROPS, CutoutCanvas, draw_backdrop
 from mouse.ui.stage import Card, Screen
-from mouse.ui.widgets import Button, Choice, Choices, Note, SidePanel, Slider, Tick, Toolbar, text
+from mouse.ui.widgets import Button, Choice, Choices, Note, SidePanel, Slider, Tick, Toolbar, ZoomButtons, text
 
 EDGE_LIMIT = 0.02  # the strongest edge setting, as a fraction of the photo's shorter side
 NOTHING_FOUND = "No clear object was found in this photo. Paint over the object with the Keep brush, or go back and try another photo."
@@ -42,16 +42,12 @@ class CutOut(Screen):
         self.reset_button = Button("Reset", "reset", on_click=self.reset)
         self.reset_button.setToolTip("Go back to the automatic cut-out")
         self.save_button = Button("Save", "save", on_click=self.save.emit)
-        self.zoom_out = Button(icon="minus", name="Zoom out", on_click=lambda: self.canvas.zoom_by(1 / 1.25))
-        self.zoom_text = Button("100%", name="Fit photo to window", on_click=lambda: self.canvas.fit())
-        self.zoom_text.setMinimumWidth(56)
-        self.zoom_in = Button(icon="plus", name="Zoom in", on_click=lambda: self.canvas.zoom_by(1.25))
+        self.canvas = CutoutCanvas()
+        self.zoom = ZoomButtons(self.canvas)
         self.next_button = Button("Next: place the face", "next", "primary", icon_after=True, on_click=self.next.emit)
         toolbar = Toolbar(Button("Voice", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.again_button,
-                          self.reset_button, self.save_button, "space", self.zoom_out, self.zoom_text, self.zoom_in, self.next_button)  # fmt: skip
+                          self.reset_button, self.save_button, "space", self.zoom, 4, self.next_button)  # fmt: skip
 
-        self.canvas = CutoutCanvas()
-        self.canvas.zoomed.connect(lambda percent: self.zoom_text.setText(f"{percent}%"))
         self.canvas.stroke_started.connect(self._stroke_started)
         self.canvas.stroke_moved.connect(self._stroke_moved)
         self.canvas.stroke_ended.connect(self._stroke_ended)
@@ -383,7 +379,7 @@ class CutOut(Screen):
         if not ready and self.canvas.is_boxing:
             self.canvas.start_box(False)
             self._show_pick()
-        for widget in (self.pick_button, self.again_button, self.reset_button, self.zoom_out, self.zoom_text, self.zoom_in, *self._tools):
+        for widget in (self.pick_button, self.again_button, self.reset_button, self.zoom, *self._tools):
             widget.setEnabled(ready)
         self.next_button.setEnabled(ready and bool(editor.painted.any()))
         self.save_button.setEnabled(self._document is not None)

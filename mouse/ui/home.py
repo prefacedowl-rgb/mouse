@@ -131,6 +131,7 @@ class Home(Stage):
     open_recent = Signal(Path)
     find_missing = Signal(Path)
     remove_recent = Signal(Path)
+    settings = Signal()
     help = Signal()
 
     def __init__(self):
@@ -150,6 +151,8 @@ class Home(Stage):
         head.addWidget(Logo(96))
         head.addLayout(words)
         head.addStretch()
+        self.settings_button = Button("Settings", kind="quiet", on_click=self.settings.emit)
+        head.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignTop)
         self.help_button = Button("Help", kind="quiet", on_click=self.help.emit)
         head.addWidget(self.help_button, 0, Qt.AlignmentFlag.AlignTop)
         self._column.addLayout(head)

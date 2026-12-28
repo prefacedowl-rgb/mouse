@@ -245,7 +245,7 @@ def test_zoom_keeps_the_point_under_the_mouse(window, files):
     for _ in range(80):
         canvas.zoom_by(1.25)
     assert canvas.zoom_percent == 3200
-    window.cutout.zoom_text.click()
+    window.cutout.zoom.fit.click()
     assert canvas.zoom_percent == 100
 
 

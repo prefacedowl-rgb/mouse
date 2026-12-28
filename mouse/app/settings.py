@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from mouse.core.paths import data_folder
+from mouse.core.project import QUALITIES
 
 log = logging.getLogger(__name__)
 MOST_RECENT = 24
@@ -35,6 +36,42 @@ class Settings:
             unfinished.replace(self._file)
         except OSError:
             log.exception("settings could not be saved")
+
+    # What the user chose in Settings
+
+    @property
+    def theme(self) -> str:
+        """auto follows the computer."""
+        name = self.get("theme", str, "auto")
+        return name if name in {"auto", "light", "dark"} else "auto"
+
+    @property
+    def quality(self) -> str:
+        """For new projects."""
+        name = self.get("quality", str, "1080p")
+        return name if name in QUALITIES else "1080p"
+
+    @property
+    def graphics_card(self) -> bool:
+        return self.get("graphics card", bool, True)
+
+    @property
+    def plays_opening(self) -> bool:
+        return self.get("opening", bool, True)
+
+    @property
+    def chosen_folder(self) -> Path | None:
+        """Where the user always wants to save, or None for the folder used last."""
+        folder = self.get("save folder", str, "")
+        return Path(folder) if folder else None
+
+    def save_folder(self, kind: str, usual: Path) -> Path:
+        """Where to start when saving `kind`: projects or videos."""
+        last = self.get(f"{kind} folder", str, "")
+        for folder in (self.chosen_folder, Path(last) if last else None, usual):
+            if folder is not None and folder.is_dir():
+                return folder
+        return Path.home()
 
     # Recent projects, newest first
 

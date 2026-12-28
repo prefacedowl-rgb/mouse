@@ -41,6 +41,7 @@ class Button(QAbstractButton):
         self.update()
 
     _hides_hint = False
+    on_field = False  # lies on something already in the field colour
 
     def _font(self):
         bold = {"hero": 700, "primary": 600, "field": 500}.get(self.kind, 600 if self.icon_name in {"back"} else 400)
@@ -100,7 +101,7 @@ class Button(QAbstractButton):
             painter.setPen(QPen(QColor(t.track if hover else t.line), 1))
             painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
         elif self.kind == "field" or hover or down:
-            painter.setBrush(QColor(t.line if down or (hover and self.kind == "field") else t.field))
+            painter.setBrush(QColor(t.line if down or (hover and (self.kind == "field" or self.on_field)) else t.field))
             painter.drawRoundedRect(box, 10 if self.kind == "field" else radius, 10 if self.kind == "field" else radius)
         padding, icon, gap, text, hint = self._parts()
         x = padding if self.kind == "field" else (box.width() - icon - gap - text - hint) / 2
@@ -470,15 +471,27 @@ class PartBar(QWidget):
             painter.drawRoundedRect(QRectF(0, 0, max(10.0, box.width() * self._part), 10), 5, 5)
 
 
+_MOVES = {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Hide, QEvent.Type.Show}
+
+
+def _holds(watched: QObject, target: QWidget) -> bool:
+    """Whether the target moves along with `watched`, as when a column scrolls."""
+    try:
+        return isinstance(watched, QWidget) and watched.isAncestorOf(target)
+    except RuntimeError:  # the widget has been deleted
+        return False
+
+
 class FocusRing(QWidget):
-    """Shows where the keyboard is: the design's 3 px ring, 2 px away, only when using the keyboard."""
+    """Shows where the keyboard is: the design's 3 px ring, 2 px away, only when using the keyboard. Every window needs its own."""
+
+    _by_keyboard = False  # shared, so a window opened with the keyboard shows it at once
 
     def __init__(self, window: QWidget):
         super().__init__(window)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.hide()
-        self._target: QWidget | None = None
-        self._by_keyboard = False
+        self._target: QWidget | None = window.focusWidget()
         application = QApplication.instance()
         application.installEventFilter(self)
         application.focusChanged.connect(self._moved)
@@ -486,22 +499,22 @@ class FocusRing(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         kind = event.type()
         if kind == QEvent.Type.KeyPress and event.key() in {Qt.Key.Key_Tab, Qt.Key.Key_Backtab}:
-            self._by_keyboard = True
+            FocusRing._by_keyboard = True
         elif kind == QEvent.Type.MouseButtonPress:
-            self._by_keyboard = False
+            FocusRing._by_keyboard = False
             self.hide()
-        elif watched is self._target and kind in {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Hide}:
-            QTimer.singleShot(0, self._place)
+        elif (watched is self._target and kind in _MOVES) or (kind == QEvent.Type.Move and self._target is not None and _holds(watched, self._target)):
+            QTimer.singleShot(0, self, self.place)
         return False
 
     def _moved(self, old: QWidget | None, new: QWidget | None) -> None:
         self._target = new
-        self._place()
+        self.place()
 
-    def _place(self) -> None:
+    def place(self) -> None:
         target, window = self._target, self.parentWidget()
         try:
-            usable = target is not None and self._by_keyboard and target.isVisible() and window.isAncestorOf(target)
+            usable = target is not None and self._by_keyboard and not target.visibleRegion().isEmpty() and window.isAncestorOf(target)
         except RuntimeError:  # the widget has been deleted
             self._target, usable = None, False
         if not usable:
@@ -603,6 +616,7 @@ class Question(QDialog):
         self.setMinimumWidth(420)
         self.setMaximumWidth(520)
         next(iter(self.buttons.values())).setFocus()
+        self.ring = FocusRing(self)
 
     def _choose(self, key: str) -> None:
         self.answer = key
@@ -615,8 +629,13 @@ class Question(QDialog):
         else:
             super().keyPressEvent(event)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self.ring, self.ring.place)
+
     def ask(self) -> str | None:
         self.exec()
+        self.deleteLater()
         return self.answer
 
 
@@ -648,7 +667,7 @@ class Bar(QFrame):
 class Toolbar(Bar):
     """The design's 56 px row under the title."""
 
-    def __init__(self, *items: QWidget | str):
+    def __init__(self, *items: QWidget | str | int):
         super().__init__("bottom")
         self.setFixedHeight(56)
         row = QHBoxLayout(self)
@@ -662,8 +681,36 @@ class Toolbar(Bar):
                 row.addWidget(divider)
             elif item == "space":
                 row.addStretch(1)
+            elif isinstance(item, int):
+                row.addSpacing(item)
             else:
                 row.addWidget(item)
+
+
+class ZoomButtons(QWidget):
+    """Out, fit and in, on the design's one rounded field."""
+
+    def __init__(self, canvas):
+        super().__init__()
+        self.smaller = Button(icon="minus", name="Zoom out", on_click=lambda: canvas.zoom_by(1 / 1.25))
+        self.fit = Button("100%", name="Fit photo to window", on_click=lambda: canvas.fit())
+        self.fit.setMinimumWidth(52)
+        self.bigger = Button(icon="plus", name="Zoom in", on_click=lambda: canvas.zoom_by(1.25))
+        canvas.zoomed.connect(lambda percent: self.fit.setText(f"{percent}%"))
+        self.setFixedHeight(36)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        for button in (self.smaller, self.fit, self.bigger):
+            button.on_field = True
+            row.addWidget(button)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(HINT)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.now().field))
+        painter.drawRoundedRect(QRectF(self.rect()), 9, 9)
 
 
 class SidePanel(Bar):

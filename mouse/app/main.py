@@ -27,10 +27,13 @@ def main() -> int:
     application.styleHints().setTabFocusBehavior(Qt.TabFocusBehavior.TabFocusAllControls)
     application.setWindowIcon(app_icon())
     theme.load_fonts()
-    theme.follow_system(application)
-    window = Window(Settings())
+    settings = Settings()
+    theme.choose(settings.theme)
+    window = Window(settings)
     start_logging(window.show_problem)
     window.show()
     if len(sys.argv) > 1 and Path(sys.argv[1]).suffix == ".mouse":
         window.open_project(Path(sys.argv[1]))
+    elif settings.plays_opening and not theme.reduced_motion():
+        window.play_opening()
     return application.exec()

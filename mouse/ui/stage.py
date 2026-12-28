@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from mouse.ui import theme
 from mouse.ui.widgets import BusyBar, Button, draw_mat, draw_valance, text
 
-MARGIN = 46
+AROUND = (0.0365, 0.0592)  # the design leaves this much of the width and height free on each side of the photo
 PREVIEW_SIDE = 1600
 
 
@@ -63,7 +63,8 @@ class Stage(QWidget):
 
     def fitted(self, width: float, height: float) -> QRectF:
         """Where a picture of this size goes when it fills the stage."""
-        room = QRectF(self.rect()).adjusted(MARGIN, MARGIN, -MARGIN, 8 - MARGIN)
+        across, down = self.width() * AROUND[0], self.height() * AROUND[1]
+        room = QRectF(self.rect()).adjusted(across, down, -across, -down)
         scale = min(room.width() / width, room.height() / height)
         box = QRectF(0, 0, width * scale, height * scale)
         box.moveCenter(room.center())

@@ -4,6 +4,7 @@ import json
 import zipfile
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -181,7 +182,8 @@ def test_sliders_colours_and_styles(face, window):
     face.swatches["#2F6468"].click()
     assert face._colour_name.text() == "Teal" and window.document.content.parts[4].colour == "#2F6468"
     face.tiles["eye", "clay"].click()
-    assert face.tiles["eye", "clay"].isChecked() and not face.tiles["set", "paper"].isChecked() and face._colour_name.text() == "From the set"
+    assert face.tiles["eye", "clay"].isChecked() and not face.tiles["set", "paper"].isChecked()
+    assert face._colour_name.text() == "Teal" and face.editor.parts[4].colour is None  # clay's own eye colour
     face.tiles["set", "toon"].click()
     assert face.tiles["set", "toon"].isChecked() and {p.style for p in window.document.content.parts} == {"toon"}
     for _ in range(4):
@@ -234,8 +236,14 @@ def test_the_live_picture_is_the_exported_picture(face, window):
     left, top = max(0, -x), max(0, -y)
     piece = live[y + top : y + renderer.height, x + left : x + renderer.width].astype(int)
     exported = exported[top : top + piece.shape[0], left : left + piece.shape[1]].astype(int)
-    different = np.abs(piece - exported).max(axis=2) > 60
-    assert min(piece.shape[:2]) > 150 and piece[..., 3].any() and different.mean() < 0.02  # only soft edges, from not starting on the same pixel
+    # The two start on different fractions of a pixel, so each pixel must fit between its direct neighbours in the other.
+    around, soft = np.ones((3, 3), np.uint8), exported.astype(np.uint8)
+    darkest, lightest = cv2.erode(soft, around).astype(int), cv2.dilate(soft, around).astype(int)
+    outside = np.maximum(darkest - piece, piece - lightest).max(axis=2)
+    assert min(piece.shape[:2]) > 150 and piece[..., 3].any()
+    assert (outside > 25).mean() < 0.0005, ((outside > 25).mean(), outside.max())
+    moved = np.roll(piece, 3, axis=1)  # the comparison itself must notice three pixels
+    assert (np.maximum(darkest - moved, moved - lightest).max(axis=2) > 25).mean() > 0.005
     face.stop_test()
 
 

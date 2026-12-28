@@ -98,10 +98,13 @@ def test_the_video_is_what_the_screen_shows(screen, tmp_path, monkeypatch):
     canvas = screen.canvas
     box = canvas.photo_box().toRect().adjusted(2, 2, -2, -2)
     shown = canvas.grab(box).toImage().convertToFormat(canvas.grab().toImage().Format.Format_RGB888)
-    shown = np.frombuffer(shown.constBits(), np.uint8).reshape(shown.height(), shown.bytesPerLine())[:, : shown.width() * 3].reshape(shown.height(), -1, 3)
+    shown = np.frombuffer(shown.constBits(), np.uint8).copy().reshape(shown.height(), shown.bytesPerLine())[:, : shown.width() * 3].reshape(shown.height(), -1, 3)
     export(screen)
     frame = decode(tmp_path / "a.mp4", 720, 1280)[15][..., :3]
-    frame = cv2.resize(frame, shown.shape[1::-1], interpolation=cv2.INTER_AREA)
+    exact, scale = canvas.photo_box(), canvas.photo_box().width() / 720  # put the frame exactly where the screen has it
+    frame = cv2.GaussianBlur(frame, (0, 0), 0.4 / scale)
+    left, top = exact.left() - box.left() + scale / 2 - 0.5, exact.top() - box.top() + scale / 2 - 0.5
+    frame = cv2.warpAffine(frame, np.float32([[scale, 0, left], [0, scale, top]]), shown.shape[1::-1]).astype(int)
     difference = np.abs(shown.astype(int) - frame).max(axis=2)
     outline = canvas.reach()  # the yellow corners and their lines are only on the screen
     rows, columns = np.indices(difference.shape)

@@ -81,6 +81,11 @@ def draw_logo(painter: QPainter, box: QRectF, body: str, wave: str) -> None:
     _renderer(100 if small else 104, drawing.replace("BODY", body).replace("WAVE", wave)).render(painter, box)
 
 
+def draw_logo_body(painter: QPainter, box: QRectF, body: str) -> None:
+    """The logo without its eye and sound wave, for when they move."""
+    _renderer(104, _LOGO.replace("BODY", body)).render(painter, box)
+
+
 def app_icon() -> QIcon:
     """The design's icon: the ink mouse on a mustard square."""
     icon = QIcon()

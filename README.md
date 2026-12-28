@@ -14,7 +14,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | M5: Face Editor, live preview, Test the voice | Done |
 | M6: moods timeline | Done |
 | M7: export screens | Done |
-| M8: opening animation, settings, accessibility, design check | In progress |
+| M8: opening animation, settings, accessibility, design check | Done |
 
 ## Set up (Mac)
 
@@ -63,6 +63,14 @@ On the export screen:
 - The expected size comes from encoding short pieces of your own video.
 - An export can be paused and cancelled. The computer stays awake meanwhile. The file
   gets its name only when it is complete, and an export stops before the disk is full.
+
+In Settings (on Home, or Cmd/Ctrl+comma): light or dark theme, the folder where saving
+starts, the quality of new projects, the graphics card, and the opening animation.
+A click or any key skips the opening. It is left out when the computer is set to show
+less movement.
+
+Everything works with the keyboard: Tab moves on, Enter or Space presses, and a ring
+shows where you are.
 
 A saved project can also be exported from the command line:
 

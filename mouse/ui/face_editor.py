@@ -18,7 +18,7 @@ from mouse.audio.pitch import Pitch, measure_pitch
 from mouse.core.document import Document, Media
 from mouse.core.errors import MouseError
 from mouse.core.face_editor import KINDS, LARGEST, SMALLEST, FaceEditor
-from mouse.core.project import Project
+from mouse.core.project import Part, Project
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.lipsync.timeline import MouthTimeline
 from mouse.render.face_set import face_set_names, find_face_set
@@ -31,7 +31,7 @@ from mouse.ui.icons import draw_icon
 from mouse.ui.player import SoundBar, clock
 from mouse.ui.stage import Card, Screen
 from mouse.ui.theme import INK, MUSTARD, font
-from mouse.ui.widgets import Button, Note, Picker, SidePanel, Slider, Toolbar, text
+from mouse.ui.widgets import Button, Note, Picker, SidePanel, Slider, Toolbar, ZoomButtons, text
 
 PALETTE = {"#B9532F": "Terracotta", "#C8402F": "Brick red", "#2B2622": "Charcoal", "#2F6468": "Teal", "#2E7D5B": "Leaf green", "#F0A93B": "Mustard"}
 GROUPS = (("eye", "Eyes", 52, 40), ("ear", "Ears", 62, 50), ("lips", "Lips", 44, 32), ("brow", "Eyebrows", 36, 24))  # heights of box and art
@@ -85,17 +85,13 @@ class FaceScreen(Screen):
         self.reset_button.setToolTip("Go back to the ordinary face")
         self.cutout_button = Button("Edit cut-out", "brush", on_click=self.edit_cutout.emit)
         self.save_button = Button("Save", "save", on_click=self.save.emit)
-        self.zoom_out = Button(icon="minus", name="Zoom out", on_click=lambda: self.canvas.zoom_by(1 / 1.25))
-        self.zoom_text = Button("100%", name="Fit photo to window", on_click=lambda: self.canvas.fit())
-        self.zoom_text.setMinimumWidth(56)
-        self.zoom_in = Button(icon="plus", name="Zoom in", on_click=lambda: self.canvas.zoom_by(1.25))
+        self.canvas = FaceCanvas()
+        self.zoom = ZoomButtons(self.canvas)
         self.next_button = Button("Next: add moods", "next", "primary", icon_after=True, on_click=self.next.emit)
         toolbar = Toolbar(Button("Projects", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.mirror_button,
-                          self.reset_button, self.cutout_button, self.save_button, "space", self.zoom_out, self.zoom_text, self.zoom_in,
+                          self.reset_button, self.cutout_button, self.save_button, "space", self.zoom, 4,
                           self.next_button)  # fmt: skip
 
-        self.canvas = FaceCanvas()
-        self.canvas.zoomed.connect(lambda percent: self.zoom_text.setText(f"{percent}%"))
         self.canvas.selection_changed.connect(self._show_selection)
         self.canvas.moving.connect(self._show_values)
         self.canvas.settled.connect(self._store)
@@ -123,12 +119,15 @@ class FaceScreen(Screen):
         self._styles = names
         grid = _grid(2)
         for i, style in enumerate(names):
-            tile = Tile(find_face_set(style).name, 105, lambda p, box, s=style: draw_set(p, box, s), QSize(92, 78), label=True)
+            tile = Tile(find_face_set(style).name, 110, lambda p, box, s=style: draw_set(p, box, s), QSize(92, 78), label=True)
             tile.clicked.connect(lambda _=False, s=style: self.use_style(KINDS, s))
             self.tiles["set", style] = tile
             grid.addWidget(tile, i // 2, i % 2)
-        left.column.addWidget(_heading("Face Sets"))
-        left.column.addLayout(grid)
+        group = QVBoxLayout()
+        group.setSpacing(4)
+        group.addWidget(_heading("Face Sets"))
+        group.addLayout(grid)
+        left.column.addLayout(group)
         left.column.addWidget(self._broken)
         self._broken.say(" ".join(problems))
         for kind, label, height, art in GROUPS:
@@ -447,9 +446,11 @@ class FaceScreen(Screen):
         if some:
             count = len(editor.selected)
             self.part_picker.pick(str(editor.selected[0]) if count == 1 else WHOLE_FACE if count == len(editor.parts) else SOME_PARTS)
-            colours = {editor.parts[i].colour for i in editor.selected}
-            colour = colours.pop() if len(colours) == 1 else "mixed"
-            self._colour_name.setText({None: "From the set", "mixed": "Different colours"}.get(colour) or PALETTE.get(colour, "From the photo"))
+            chosen = {editor.parts[i].colour for i in editor.selected}
+            seen = {_seen_colour(editor.parts[i], self.canvas.face_set) for i in editor.selected}
+            colour = seen.pop() if len(seen) == 1 else "mixed"
+            other = "Different colours" if colour == "mixed" else "From the set" if chosen == {None} else "From the photo"
+            self._colour_name.setText(PALETTE.get(colour, other))
             for value, swatch in self.swatches.items():
                 swatch.setChecked(value == colour)
         self._show_values()
@@ -492,7 +493,7 @@ class FaceScreen(Screen):
         ready = editor is not None and self._picture is not None
         self.undo_button.setEnabled(ready and editor.history.can_undo)
         self.redo_button.setEnabled(ready and editor.history.can_redo)
-        for widget in (self.mirror_button, self.reset_button, self.zoom_out, self.zoom_text, self.zoom_in, self.next_button,
+        for widget in (self.mirror_button, self.reset_button, self.zoom, self.next_button,
                        self.whole_button, *self.tiles.values(), *self.add_buttons.values()):  # fmt: skip
             widget.setEnabled(ready)
         self.whole_button.setEnabled(ready and bool(editor.parts))
@@ -743,6 +744,16 @@ def _heading(words: str):
     label = text(words, weight=700)
     label.setContentsMargins(4, 0, 4, 0)
     return label
+
+
+def _seen_colour(part: Part, usual_set: str) -> str:
+    """The part's main colour, whether chosen or from its set."""
+    if part.colour is not None:
+        return part.colour
+    try:
+        return find_face_set(part.style or usual_set).tints[part.kind].upper()
+    except (MouseError, KeyError):  # the set is not on this computer
+        return ""
 
 
 def _grid(columns: int) -> QGridLayout:

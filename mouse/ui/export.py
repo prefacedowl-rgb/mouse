@@ -206,7 +206,7 @@ class ExportScreen(Screen):
         self._colour_note = text("", 13, mute=True, wrap=True)
         column.addWidget(self._colour_note)
         self.graphics = Tick("Use the graphics card (faster)")
-        self.graphics.setChecked(self._settings.get("graphics card", bool, True))
+        self.graphics.setChecked(self._settings.graphics_card)
         self.graphics.clicked.connect(self._choose_graphics)
         column.addWidget(self.graphics)
         side.add(self._screen_part)
@@ -339,6 +339,15 @@ class ExportScreen(Screen):
     # Choices
 
     @property
+    def has_graphics_card(self) -> bool:
+        return any(encoder in GRAPHICS_CARD for encoder in (self._works or {}).get("mp4", []))
+
+    def settings_changed(self) -> None:
+        if self._document is not None and not self.is_exporting and self.graphics.isChecked() != self._settings.graphics_card:
+            self._show_choices()
+            self._plan_measuring()
+
+    @property
     def kind(self) -> str:
         return self.kinds.value
 
@@ -387,8 +396,8 @@ class ExportScreen(Screen):
         best = f"{self._suggested.capitalize()} is least like your object and its face." if self._suggested else ""
         self._colour_note.setText(best)
         self._colour_note.setVisible(bool(best))
-        cards = [e for e in (self._works or {}).get("mp4", []) if e in GRAPHICS_CARD]
-        self.graphics.setVisible(bool(cards))
+        self.graphics.setVisible(self.has_graphics_card)
+        self.graphics.setChecked(self._settings.graphics_card)  # it can also be changed in Settings
         self.canvas.background = KEY_COLOURS[self.key_colour] if kind == "mp4" else None
         self.canvas.set_framing(content.framing)
         self.export_button.setText("Export picture…" if kind == "png" else "Export video…")
@@ -459,11 +468,8 @@ class ExportScreen(Screen):
         self._measuring.start()
 
     def _folder(self) -> Path:
-        """Where videos were saved last, or the computer's own folder for them."""
-        for folder in (self._settings.get("videos folder", str, ""), QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)):
-            if folder and Path(folder).is_dir():
-                return Path(folder)
-        return Path.home()
+        """Where the file window starts: the folder from Settings, the last one, or the computer's own folder for videos."""
+        return self._settings.save_folder("videos", Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)))
 
     def _show_size(self) -> None:
         self.space_note.say("")

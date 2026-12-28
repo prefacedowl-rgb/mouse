@@ -33,6 +33,7 @@ class Theme:
 LIGHT = Theme("#F1EADB", "#FDFAF3", "#211D19", "#675E53", "#DFD6C5", "#F3ECDF", "#CBBFAB", "#E2D8C4", "#F3ECDF", "#FFFDF8", False)
 DARK = Theme("#1B1815", "#272320", "#F7F0E1", "#B9AE9E", "#3E3832", "#342F2A", "#665C51", "#3A332C", "#DCCFB8", "#DCCFB8", True)
 _now = LIGHT
+_follows: bool | None = None  # whether the computer decides; None until something is chosen
 
 
 def now() -> Theme:
@@ -76,11 +77,17 @@ def reduced_motion() -> bool:
     return _accessibility()[1].motionPreference() == Qt.MotionPreference.ReducedMotion
 
 
-def follow_system(application: QApplication) -> None:
-    """Use the computer's light or dark setting, and change along with it."""
-    hints = application.styleHints()
-    use(application, hints.colorScheme() == Qt.ColorScheme.Dark)
-    hints.colorSchemeChanged.connect(lambda scheme: use(application, scheme == Qt.ColorScheme.Dark))
+def choose(name: str) -> None:
+    """light, dark, or auto: the computer's own setting, changing along with it."""
+    global _follows
+    application, hints = QApplication.instance(), _accessibility()[0]
+    schemes = Qt.ColorScheme
+    if _follows is None:
+        hints.colorSchemeChanged.connect(lambda scheme: _follows and use(application, scheme == schemes.Dark))
+    _follows = name == "auto"
+    # This also changes the computer's own parts: file windows and the menu.
+    hints.setColorScheme({"light": schemes.Light, "dark": schemes.Dark}.get(name, schemes.Unknown))
+    use(application, hints.colorScheme() == schemes.Dark if _follows else name == "dark")
 
 
 def use(application: QApplication, dark: bool) -> None:

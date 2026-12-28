@@ -6,6 +6,7 @@ import shutil
 import sys
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QPoint, QRectF, QSize, Qt, QTimer, QUrl
@@ -32,6 +33,8 @@ from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
 from mouse.ui.mac import hide_system_title
 from mouse.ui.moods import MoodsScreen
+from mouse.ui.opening import Opening
+from mouse.ui.preferences import Preferences
 from mouse.ui.widgets import Bar, FocusRing, Question, text
 
 log = logging.getLogger(__name__)
@@ -131,6 +134,7 @@ class Window(QWidget):
         home.find_missing.connect(self.find_missing)
         home.remove_recent.connect(self._forget)
         home.help.connect(self._show_help)
+        home.settings.connect(self.show_settings)
         home.recovery.recover.connect(self._recover)
         home.recovery.drop.connect(self._drop_recovery)
         photo.back.connect(self.close_project)
@@ -177,7 +181,8 @@ class Window(QWidget):
         menus = {
             "File": [action("New", self.new_project, keys.New), action("Open…", self.choose_project, keys.Open), None,
                      action("Save", self.save, keys.Save), action("Save as…", self.save_as, "Ctrl+Shift+S"), None,
-                     action("Back to projects", self.close_project, "Ctrl+Shift+H")],
+                     action("Back to projects", self.close_project, "Ctrl+Shift+H"), None,
+                     action("Settings…", self.show_settings, "Ctrl+,")],
             "Edit": [action("Undo", lambda: self._do("undo"), "Ctrl+Z"), action("Redo", lambda: self._do("redo"), "Ctrl+Shift+Z" if MAC else "Ctrl+Y"), None,
                      action("Select the whole face", lambda: self._on_face(self.face.select_all), "Ctrl+A"),
                      action("Duplicate part", lambda: self._on_face(self.face.duplicate), "Ctrl+D"),
@@ -191,6 +196,7 @@ class Window(QWidget):
                      action("Bigger brush", lambda: self._brush(6), "]")],
             "Help": [action("Open log folder", self.open_logs)],
         }  # fmt: skip
+        menus["File"][-1].setMenuRole(QAction.MenuRole.PreferencesRole)  # the Mac shows it in the Mouse menu
         self._help = QMenu(self)
         self._help.addAction(menus["Help"][0])
         if MAC:
@@ -224,6 +230,17 @@ class Window(QWidget):
     def _show_help(self) -> None:
         button = self.home.help_button
         self._help.popup(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def show_settings(self) -> None:
+        window = Preferences(self, self.settings, self.export.has_graphics_card)
+        window.open_logs.connect(self.open_logs)
+        window.exec()
+        window.deleteLater()
+        self.export.settings_changed()
+
+    def play_opening(self) -> None:
+        self.opening = Opening(self)
+        self.opening.start()
 
     def open_logs(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_folder())))
@@ -328,7 +345,9 @@ class Window(QWidget):
 
     def new_project(self) -> None:
         def begin() -> None:
-            self._use(Document.new(self._new_folder()))
+            document = Document.new(self._new_folder())
+            document.content = replace(document.content, quality=self.settings.quality)
+            self._use(document)
             self.show_screen(self.photo)
 
         if not self._busy:
@@ -443,7 +462,7 @@ class Window(QWidget):
         if self.document is None or self._busy or not self.document.content.photo:
             return
         self._commit()
-        folder = Path(self.settings.get("projects folder", str, "") or Path.home() / "Documents")
+        folder = self.settings.save_folder("projects", Path.home() / "Documents")
         name = "".join("-" if c in '<>:"/\\|?*' else c for c in self.document.name)
         chosen, _ = QFileDialog.getSaveFileName(self, "Save project", str(folder / f"{name}{SUFFIX}"), f"Mouse projects (*{SUFFIX})")
         if not chosen:
