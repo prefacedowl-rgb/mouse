@@ -81,6 +81,13 @@ class TitleBar(Bar):
         window.showNormal() if window.isMaximized() else window.showMaximized()
 
 
+def hide_system_title(window: QWidget) -> None:
+    """QWidget always turns the title back on, so this has to be told to the window underneath it."""
+    window.winId()  # makes it
+    handle = window.windowHandle()
+    handle.setFlags(handle.flags() & ~Qt.WindowType.WindowTitleHint)
+
+
 class Window(QWidget):
     def __init__(self, settings: Settings):
         super().__init__()
@@ -93,7 +100,6 @@ class Window(QWidget):
         flags = self.windowFlags() | hints.ExpandedClientAreaHint | hints.NoTitleBarBackgroundHint
         if sys.platform == "win32":  # keep Windows' buttons, but not its icon and title, which would lie over the design's
             flags |= hints.CustomizeWindowHint | hints.WindowSystemMenuHint | hints.WindowMinMaxButtonsHint | hints.WindowCloseButtonHint
-            flags &= ~hints.WindowTitleHint
         self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, False)
         self.setMinimumSize(1100, 700)
@@ -110,6 +116,8 @@ class Window(QWidget):
         column.addWidget(self.stack, 1)
         self._connect()
         self._make_actions()
+        if sys.platform == "win32":
+            hide_system_title(self)
         self.ring = FocusRing(self)
         self._autosave = QTimer(self)
         self._autosave.setInterval(AUTOSAVE_SECONDS * 1000)

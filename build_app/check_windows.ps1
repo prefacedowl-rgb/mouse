@@ -32,8 +32,9 @@ Check "the licence is LGPL" ((& "$tools\ffmpeg.exe" -hide_banner -L | Out-String
 
 Write-Host "`n--- Videos from the command line"
 $clock = [Diagnostics.Stopwatch]::StartNew()
-& $cli --project "$place\Krabička મારું.mouse" --quality 720p --out "$place\वीडियो.mov" "$place\video ž.webm" "$place\વિડિઓ.mp4" "$place\obrázek.png"
+& $cli --project "$place\Krabička મારું.mouse" --quality 720p --out "$place\वीडियो.mov" "$place\video ž.webm" "$place\વિડિઓ.mp4" "$place\obrázek.png" | Tee-Object -Variable said
 Check "exporting a project ended well ($([int]$clock.Elapsed.TotalSeconds) s)" ($LASTEXITCODE -eq 0)
+Check "the lip sync worked" (-not ($said | Select-String "lip sync failed"))
 $sound = [double](& "$tools\ffprobe.exe" -v error -show_entries format=duration -of csv=p=0 "$place\hlas můj.wav")
 $number = 0
 foreach ($file in "वीडियो.mov", "video ž.webm", "વિડિઓ.mp4") {

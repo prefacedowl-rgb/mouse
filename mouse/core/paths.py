@@ -18,11 +18,22 @@ def program(name: str) -> Path:
     windows = sys.platform == "win32"
     bundled = ROOT / "bin" / ("windows" if windows else "macos") / (name + (".exe" if windows else ""))
     if bundled.is_file():
-        return bundled
+        return _plain(bundled) if windows and name == "rhubarb" else bundled
     found = shutil.which(name) if name in {"ffmpeg", "ffprobe"} else None
     if found:
         return Path(found)
     raise MouseError(f"A part of Mouse is missing ({bundled.name}). Install Mouse again.")
+
+
+def _plain(path: Path) -> Path:
+    """The same file by its short Windows name, if needed: Rhubarb can't find its own files under, say, Hindi folder names."""
+    if str(path).isascii():
+        return path
+    import ctypes
+
+    short = ctypes.create_unicode_buffer(1024)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(path), short, len(short))
+    return Path(short.value) if 0 < length < len(short) else path
 
 
 def data_folder(kind: str = "") -> Path:

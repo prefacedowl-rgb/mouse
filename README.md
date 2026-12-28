@@ -15,6 +15,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | M6: moods timeline | Done |
 | M7: export screens | Done |
 | M8: opening animation, settings, accessibility, design check | Done |
+| M9: Windows app | Built on GitHub; being tested on a real PC |
 
 ## Set up (Mac)
 
@@ -80,6 +81,24 @@ A `.mouse` file is a zip with the photo and recording exactly as they were, the
 cut-out before and after painting, and the settings. Unsaved work is kept every
 30 seconds in `~/Library/Application Support/Mouse/unsaved` (on Windows
 `%APPDATA%\Mouse\unsaved`) and offered again after a crash. Logs are next to it.
+
+## The Windows app
+
+Unzip `Mouse-Windows.zip` ("Extract All…") and open `Mouse.exe` in the `Mouse` folder. Keep
+the whole folder together. Nothing has to be installed. The app is not signed, so Windows
+may say "Windows protected your PC" the first time: choose "More info", then "Run anyway".
+`mouse-cli.exe` in the same folder is the command line version.
+
+It can only be built on Windows. GitHub does it when asked:
+
+    gh workflow run windows.yml
+
+The finished zip is under "Releases" in the private repository, as a draft. To build it on
+a Windows PC with Python 3.11 instead:
+
+    pip install -r requirements-dev.txt
+    python build_app/get_parts.py
+    python -m PyInstaller --noconfirm --distpath out/dist --workpath out/build build_app/mouse.spec
 
 ## Make a talking object from the command line
 
