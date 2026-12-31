@@ -74,7 +74,7 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 
 | Step | What | State |
 |---|---|---|
-| 1 | Find and fix the lip sync bug | Waiting for OK |
+| 1 | Find and fix the lip sync bug | Done |
 | 2 | Real-face prototype window, beside a reference frame | Waits for `reference/look.mkv` |
 | 3 | OBS output, measured | |
 | 4 | Go Live screen, guide, sync test, hotkeys, quality modes | |
