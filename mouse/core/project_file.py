@@ -38,6 +38,7 @@ JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
 SLIDERS = ("blinking", "brow_movement", "bounce")
 SPARE_BYTES = 50_000_000
 MOST_PARTS = 1000
+LONGEST_SCRIPT = 200_000  # letters: more than two hours of speech
 ZOOMS, MOST_SHIFT = (0.1, 3.0), 0.5  # the middle of the object stays inside the frame
 MOST_LATER = 500  # milliseconds
 REAL_NUMBERS = ("size", "eyes", "mouth", "nose", "match", "softness", "brightness", "strength")
@@ -55,6 +56,7 @@ def content_to_json(content: Content) -> dict:
         "style": content.style,
         "real": asdict(content.real),
         "language": content.language,
+        "script": content.script,
         "edges": asdict(content.edges),
         "face": {"set": content.face_set, "parts": None if content.parts is None else [asdict(part) for part in content.parts]},
         "moods": [asdict(mood) for mood in content.moods],
@@ -78,6 +80,7 @@ def content_from_json(data: dict) -> Content:
         style=_one_of(data, "style", ("real", "drawn"), "drawn"),  # files from before version 6 don't say
         real=_real(_get(data, "real", dict, {})),
         language=_text(_get(data, "language", str, "en"), 20),
+        script=_text(_get(data, "script", str, ""), LONGEST_SCRIPT),
         edges=Edges(_number(edges, "smooth", 0, 0.2, 0), _number(edges, "feather", 0, 0.2, 0), _number(edges, "grow", -0.2, 0.2, 0)),
         parts=_parts(face.get("parts"), data.get("version", VERSION)),
         face_set=_text(_get(face, "set", str, "paper"), 100),

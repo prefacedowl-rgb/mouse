@@ -23,7 +23,7 @@ from mouse.audio.convert import convert_for_analysis
 from mouse.audio.loudness import measure_loudness
 from mouse.audio.pitch import measure_pitch
 from mouse.audio.voice import read_voice
-from mouse.core.document import Content
+from mouse.core.document import VIDEO_TYPES, Content
 from mouse.core.errors import Cancelled, MouseError
 from mouse.core.photo import load_photo
 from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Project, default_face
@@ -35,7 +35,7 @@ from mouse.export.exporter import DiskFull, check_space, estimate_size, export_v
 from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.film.film import Film
-from mouse.film.played import play_video
+from mouse.film.played import play_video, play_voice
 from mouse.film.video import check_video
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.render.face_set import face_set_names
@@ -115,9 +115,7 @@ def run(options: argparse.Namespace) -> None:
             options.language = document.content.language
             make = _make
             if document.content.style == "real":
-                if not document.content.has_video:
-                    raise MouseError("This project uses a voice recording with your Mouth Set. Export it in the app.")
-                make = partial(_make_real, video=options.audio)
+                make = partial(_make_real, source=options.audio)
             if document.painted is None:
                 make(options, *cut_out(document.photo()), document.content)
             elif not document.painted.any():
@@ -140,15 +138,21 @@ def run(options: argparse.Namespace) -> None:
         _make(options, rgb, mask)
 
 
-def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content, video: Path) -> None:
-    check_video(video)
+def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content, source: Path) -> None:
+    is_video = source.suffix.lower() in VIDEO_TYPES
+    if is_video:
+        check_video(source)
     with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
-        seconds = read_voice(video, Path(folder) / "voice.wav").seconds
-    played = play_video(video, seconds, lambda part: _show("Following your face", part))
-    _show("Following your face", 1)
+        voice = read_voice(source, Path(folder) / "voice.wav")
+        seconds, label = voice.seconds, "Following your face" if is_video else "Finding mouth shapes"
+        if is_video:
+            played = play_video(source, seconds, lambda part: _show(label, part))
+        else:
+            played = play_voice(voice.wav, content.language, content.script, lambda part: _show(label, part))
+        _show(label, 1)
     if played.note:
         print(f"Note: {played.note}")
-    options.audio, face = video, content.real
+    options.audio, face = source, content.real
     film = Film(rgb, mask, face, played.head, lambda: played.make_actor(face.mirror), (round(seconds * 16000), 16000))
     renderer = film.renderer(QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
     try:

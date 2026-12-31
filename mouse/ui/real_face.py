@@ -15,8 +15,9 @@ from mouse.audio.voice import Voice
 from mouse.core.document import Document, Media
 from mouse.core.history import History
 from mouse.core.project import RealFace
+from mouse.film import mouth_set
 from mouse.film.film import Film
-from mouse.film.played import Played, play_video
+from mouse.film.played import Played, play_video, play_voice
 from mouse.film.preview import Preview
 from mouse.ui.excerpt_sound import output_format
 from mouse.ui.player import SoundBar, clock
@@ -176,7 +177,8 @@ class RealFaceScreen(Screen):
     def use_voice(self, media: Media, voice: Voice) -> None:
         """Look through the whole recording in the background: where the head goes, and the sound."""
         document = self._document
-        key = media.file, document.content.language
+        content = document.content
+        key = media.file, *(() if content.has_video else (content.language, content.script, mouth_set.version()))
         if self._of == key or document is None:
             return
         self._stop_tasks()
@@ -199,7 +201,10 @@ class RealFaceScreen(Screen):
 
     def _player_of(self, path: Path, voice: Voice):
         """The work that finds out who plays the face."""
-        return lambda task: play_video(path, voice.seconds, task.show_progress, task.cancel)
+        content = self._document.content
+        if content.has_video:
+            return lambda task: play_video(path, voice.seconds, task.show_progress, task.cancel)
+        return lambda task: play_voice(voice.wav, content.language, content.script, task.show_progress, task.cancel)
 
     def _run(self, work, use, progress=None) -> None:
         task = Task(work)
@@ -340,7 +345,8 @@ class RealFaceScreen(Screen):
 
     @property
     def waiting_for(self) -> str:
-        return f"Following your face… {self.part:.0%}"
+        words = "Following your face" if self._document.content.has_video else "Finding the mouth shapes"
+        return f"{words}… {self.part:.0%}"
 
     def _busy(self, title: str, message: str) -> None:
         card = self.stage.card

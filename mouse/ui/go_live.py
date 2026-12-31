@@ -13,15 +13,19 @@ from PySide6.QtWidgets import QWidget
 
 from mouse.app.settings import Settings
 from mouse.app.tasks import Task
+from mouse.audio.recorder import Listener
+from mouse.core.errors import MouseError
 from mouse.core.photo import load_photo
 from mouse.core.project_file import SUFFIX, open_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
 from mouse.cutout.service import cut_out
+from mouse.film import mouth_set
 from mouse.live import camera as cameras
 from mouse.live.engine import QUALITIES, Engine, LiveSettings, Readings
 from mouse.live.hotkeys import ACTIONS, USUAL, Hotkeys
 from mouse.live.shelf import LiveObject, Shelf
+from mouse.live.voice import LiveVoice, SoundEar
 from mouse.render.live import LookSettings
 from mouse.ui import theme
 from mouse.ui.live_guide import VIA, Guide, KeysDialog, SyncDialog
@@ -53,6 +57,7 @@ class LiveStage(Stage):
         super().__init__("Live picture")
         self.pixels: np.ndarray | None = None
         self.camera: np.ndarray | None = None
+        self.sign = "Camera is on"
         self.is_on = False
         self._checks = checkerboard()
 
@@ -80,7 +85,7 @@ class LiveStage(Stage):
                 corner = QRectF(box.right() - 12 - 160, box.bottom() - 12 - 160 * height / width, 160, 160 * height / width)
                 painter.fillRect(corner.adjusted(-3, -3, 3, 3), QColor(theme.now().mat))
                 painter.drawImage(corner, as_image(self.camera))
-            draw_camera_sign(painter, box)
+            draw_camera_sign(painter, box, self.sign)
 
     def mousePressEvent(self, event) -> None:
         self.mouseMoveEvent(event)
@@ -129,6 +134,7 @@ class GoLive(Screen):
     back = Signal()
     choose_photo = Signal()
     choose_project = Signal()
+    wants_mouth_set = Signal()
     _allowed = Signal(bool)
     _key = Signal(str)
 
@@ -143,6 +149,7 @@ class GoLive(Screen):
         self.output: OutputWindow | None = None
         self._cutting: Task | None = None
         self._stopping: Task | None = None
+        self._preparing: Task | None = None  # the Mouth Set, when there is no camera
         self._loaded: tuple[str, np.ndarray, np.ndarray] | None = None
         self._newest, self._dropping = 0.0, 0
         self._warned: list[str] = []
@@ -168,6 +175,9 @@ class GoLive(Screen):
         self._devices = QMediaDevices(self)
         self._devices.videoInputsChanged.connect(self._list_devices)
         self._devices.audioInputsChanged.connect(self._list_devices)
+        self.listener = Listener(self)
+        self.listener.heard.connect(self._heard)
+        self.listener.failed.connect(self._microphone_failed)
         self._list_devices()
         self._list_objects(self._saved.get("object"))
         self._show_state()
@@ -185,14 +195,19 @@ class GoLive(Screen):
 
         self.camera_picker, self.microphone_picker = Picker("Camera", {}), Picker("Microphone", {})
         self.camera_picker.activated.connect(lambda _: self._changed(restart=True))
-        self.microphone_picker.activated.connect(lambda _: self._changed())
+        self.microphone_picker.activated.connect(lambda _: self._changed(restart=self.by_voice))
         self.mirror = Tick("Mirror")
         self.mirror.setChecked(saved.get("mirror", True) is not False)
         self.hide_camera = Tick("Hide camera preview")
         self.hide_camera.setChecked(saved.get("hide camera") is True)
-        side.add(text("Camera", 18, 700), self.camera_picker, self.mirror, self.hide_camera, spacing=8)
-        side.add(text("Microphone", weight=600), self.microphone_picker,
-                 text("Only for the sync test. Your voice goes to OBS directly.", 13, mute=True, wrap=True), spacing=8)  # fmt: skip
+        self.sources = Choices({"camera": Choice("Camera"), "voice": Choice("Only my voice")}, "What moves the face")
+        self.sources.pick("voice" if saved.get("source") == "voice" else "camera")
+        self.sources.picked.connect(lambda _: self._changed(restart=True))
+        self._source_help = text("", 13, mute=True, wrap=True)
+        self.set_button = Button("Your Mouth Set", "camera", "outline", on_click=self.wants_mouth_set.emit)
+        side.add(text("What moves the face", 18, 700), self.sources, self._source_help, self.set_button, self.camera_picker, self.mirror, self.hide_camera, spacing=8)
+        self._microphone_help = text("", 13, mute=True, wrap=True)
+        side.add(text("Microphone", weight=600), self.microphone_picker, self._microphone_help, spacing=8)
 
         self.to_obs = Tick(f"OBS, through {VIA} (transparent)")
         self.to_obs.setChecked(saved.get("to obs", True) is not False)
@@ -222,8 +237,9 @@ class GoLive(Screen):
             made.changed.connect(lambda _: self._changed())
             self.sliders[name] = made
             side.add(made)
-        for tick in (self.mirror, self.hide_camera, self.to_obs, self.nose):
+        for tick in (self.hide_camera, self.to_obs, self.nose):
             tick.clicked.connect(lambda _: self._changed())
+        self.mirror.clicked.connect(lambda _: self._changed(restart=self.by_voice))
         side.column.addStretch()
 
         self.start_button = Button("Start", "play", "hero", on_click=self.toggle)
@@ -238,6 +254,10 @@ class GoLive(Screen):
     @property
     def is_live(self) -> bool:
         return self.engine is not None
+
+    @property
+    def by_voice(self) -> bool:
+        return self.sources.value == "voice"
 
     @property
     def object(self) -> LiveObject | None:
@@ -262,6 +282,7 @@ class GoLive(Screen):
             self.object.size = self.sliders["size"].value / 100
             self.shelf.save()
         self._remember()
+        self._show_state()
         if self.output is not None:
             self.output.colour = COLOURS[self.colours.value]
             self.output.update()
@@ -274,7 +295,7 @@ class GoLive(Screen):
 
     def _remember(self) -> None:
         self._saved = {**self._saved, "object": self.object_picker.currentData(), "camera": self.camera_picker.currentData(),
-                       "microphone": self.microphone_picker.currentData(), "mirror": self.mirror.isChecked(), "hide camera": self.hide_camera.isChecked(),
+                       "microphone": self.microphone_picker.currentData(), "source": self.sources.value, "mirror": self.mirror.isChecked(), "hide camera": self.hide_camera.isChecked(),
                        "to obs": self.to_obs.isChecked(), "colour": self.colours.value, "quality": self.qualities.value, "fps": int(self.rates.value),
                        "nose on": self.nose.isChecked(), **{name: s.value for name, s in self.sliders.items()}}  # fmt: skip
         self._settings.set("live", self._saved)
@@ -374,9 +395,12 @@ class GoLive(Screen):
             self.start()
 
     def start(self) -> None:
-        if self.is_live or self._loaded is None or self._stopping is not None:
+        if self.is_live or self._loaded is None or self._stopping is not None or self._preparing is not None:
             return
         self.note.say("")
+        if self.by_voice:
+            self._prepare_voice()
+            return
         self.start_button.setEnabled(False)
         cameras.ask_permission(self._allowed.emit)  # macOS answers on another thread
 
@@ -387,8 +411,54 @@ class GoLive(Screen):
             return
         if self._loaded is None or self.is_live:
             return
-        self.engine = self.make_engine(self.live_settings(), *self._loaded[1:])
+        self._begin()
+
+    def _prepare_voice(self) -> None:
+        if not mouth_set.is_complete():
+            self._show_state()
+            self.wants_mouth_set.emit()
+            return
+        mirror = self.mirror.isChecked()
+
+        def work(task: Task) -> LiveVoice:
+            mouths = mouth_set.load(cancel=task.cancel)
+            ear = SoundEar.learn(mouths.sounds)
+            if ear is None:
+                raise MouseError("Your voice is too quiet in your Mouth Set. Record it again, closer to the microphone.")
+            return LiveVoice(mouths, ear, mirror)
+
+        def done(voice: LiveVoice) -> None:
+            self._preparing = None
+            if self._loaded is None:
+                self._show_state()
+                return
+            self._begin(voice)
+            self.listener.device_id = bytes.fromhex(self.microphone_picker.currentData() or "")
+            self.listener.listen()
+
+        def failed(message: str) -> None:
+            self._preparing = None
+            self._show_state()
+            self.note.say(message)
+
+        self._preparing = Task(work)
+        self._preparing.done.connect(done)
+        self._preparing.failed.connect(failed)
+        self._preparing.start()
+        self._show_state()
+
+    def _heard(self, mono: np.ndarray, rate: int, now: float) -> None:
+        if self.engine is not None:
+            self.engine.hear(mono, rate, now)
+
+    def _microphone_failed(self, message: str) -> None:
+        self.stop()
+        self.note.say(message)
+
+    def _begin(self, voice: LiveVoice | None = None) -> None:
+        self.engine = self.make_engine(self.live_settings(), *self._loaded[1:], **({"voice": voice} if voice else {}))
         self.engine.start()
+        self.stage.sign = "Microphone is on" if voice else "Camera is on"
         self._newest, self._dropping = 0.0, 0
         self.stage.is_on, self.stage.pixels, self.stage.camera = True, None, None
         self._timer.start()
@@ -401,6 +471,7 @@ class GoLive(Screen):
         if self.engine is None:
             return
         engine, self.engine = self.engine, None
+        self.listener.stop()
         self._timer.stop()
         self._slow.stop()
         if self._hotkeys is not None:
@@ -425,6 +496,9 @@ class GoLive(Screen):
         self._show_state()
 
     def leave(self) -> None:
+        if self._preparing is not None:
+            self._preparing.stop()
+            self._preparing = None
         self.stop()
         if self.output is not None:
             self.output.close()
@@ -466,11 +540,21 @@ class GoLive(Screen):
         self.note.say(advice(now, self._dropping * 0.5 >= SUGGEST_AFTER and self.qualities.value != "light")
                       or (f"These hotkeys belong to another program: {', '.join(self._warned)}. Choose others." if self._warned else ""))  # fmt: skip
 
+    def _show_source(self) -> None:
+        voice = self.by_voice
+        for widget in (self.camera_picker, self.hide_camera):
+            widget.setVisible(not voice)
+        self.set_button.setVisible(voice)
+        self._source_help.setText("The lips are guessed from the sound, a moment late. The camera looks much better: it sees your real lips and head." if voice
+                                  else "Best: your real lips, eyes and head.")  # fmt: skip
+        self._microphone_help.setText("Moves the lips. Your voice goes to OBS directly." if voice else "Only for the sync test. Your voice goes to OBS directly.")
+
     def _show_state(self) -> None:
+        self._show_source()
         busy, live = self._cutting is not None, self.is_live
         self.start_button.setText("Stop" if live else "Start")
         self.start_button.icon_name = "stop" if live else "play"
-        self.start_button.setEnabled(live or (self._loaded is not None and not busy and self._stopping is None))
+        self.start_button.setEnabled(live or (self._loaded is not None and not busy and self._stopping is None and self._preparing is None))
         self.start_button.update()
         self.sync_button.setEnabled(live)
         self.neutral_button.setEnabled(live)
@@ -479,7 +563,8 @@ class GoLive(Screen):
         self.add_button.setEnabled(not busy)
         self.project_button.setEnabled(not busy)
         if not live:
-            self.numbers.setText("Mouse uses your camera only while it is live. Nothing is saved.")
+            self.numbers.setText("Getting your Mouth Set ready…" if self._preparing is not None else
+                                 f"Mouse uses your {'microphone' if self.by_voice else 'camera'} only while it is live. Nothing is saved.")  # fmt: skip
         if busy:
             self.stage.show_card(Card("Cutting out the object…", "This takes up to a minute, only the first time.", busy=True))
         elif self.object is None and self.stage.card is None:

@@ -31,7 +31,7 @@ def long_wav(tmp_path):
     return tmp_path / "long.wav"
 
 
-def fake_run(piece, result, recognizer, threads, progress, cancel):
+def fake_run(piece, result, recognizer, threads, progress, cancel, script=""):
     """Stands in for Rhubarb: open exactly while the chunk is loud."""
     sound, rate = soundfile.read(piece)
     step = rate // 100

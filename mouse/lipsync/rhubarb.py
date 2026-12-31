@@ -46,13 +46,15 @@ def find_mouth_shapes(
     language: str = "en",
     progress: Callable[[float], None] = lambda part: None,
     cancel: threading.Event | None = None,
+    script: str = "",
 ) -> LipSync:
-    """`wav` is the 16 kHz mono file. Long files are split and worked on side by side.
+    """`wav` is the 16 kHz mono file. Long files are split and worked on side by side. `script` is what is said, for English only.
 
     Finished chunks are saved, so unchanged audio is never processed twice and a
     cancelled run carries on where it stopped.
     """
     recognizer = "pocketSphinx" if language.lower().split("-")[0] == "en" else "phonetic"
+    script = " ".join(script.split()) if recognizer == "pocketSphinx" else ""
     # Our own flag stops the other chunks after an error, without touching the caller's.
     stop_all = threading.Event()
     points = split_points(wav)
@@ -69,7 +71,7 @@ def find_mouth_shapes(
         with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
             piece = Path(folder) / "piece.wav"
             write_chunk(wav, start, end, piece)
-            cues, guessed = _chunk_cues(piece, recognizer, 1 if len(chunks) > 1 else _workers(), report, stop_all)
+            cues, guessed = _chunk_cues(piece, recognizer, 1 if len(chunks) > 1 else _workers(), report, stop_all, script)
             return cues if guessed else check_vowels(cues, *soundfile.read(piece)), guessed
 
     with ThreadPoolExecutor(max_workers=min(len(chunks), _workers())) as pool:
@@ -99,10 +101,12 @@ def _workers() -> int:
     return max(1, (os.cpu_count() or 2) - 1)
 
 
-def _chunk_cues(piece: Path, recognizer: str, threads: int, progress, cancel: threading.Event) -> tuple[Cues, bool]:
+def _chunk_cues(piece: Path, recognizer: str, threads: int, progress, cancel: threading.Event, script: str = "") -> tuple[Cues, bool]:
     """Return the shapes, and whether they were only guessed from loudness."""
     digest = hashlib.sha256(piece.read_bytes())
     digest.update(f"{SETTINGS} {recognizer}".encode())
+    if script:
+        digest.update(script.encode())
     saved = cache_folder("lipsync") / f"{digest.hexdigest()}.json"
     cues = _read_cues(saved)
     if cues is not None:
@@ -112,7 +116,7 @@ def _chunk_cues(piece: Path, recognizer: str, threads: int, progress, cancel: th
         try:
             result = piece.with_name("mouth.json")
             result.unlink(missing_ok=True)
-            _run(piece, result, recognizer, threads, progress, cancel)
+            _run(piece, result, recognizer, threads, progress, cancel, script)
             cues = _read_cues(result)
             if cues is None:
                 raise _ChunkFailed("no result")
@@ -141,9 +145,13 @@ def _read_cues(path: Path) -> list[tuple[float, str]] | None:
         return None
 
 
-def _run(wav: Path, result: Path, recognizer: str, threads: int, progress, cancel: threading.Event) -> None:
+def _run(wav: Path, result: Path, recognizer: str, threads: int, progress, cancel: threading.Event, script: str = "") -> None:
     command = [program("rhubarb"), "-r", recognizer, "-f", "json", "--extendedShapes", "GHX", "--machineReadable",
                "--threads", threads, "-o", result, wav.absolute()]  # fmt: skip
+    if script:
+        words = wav.with_name("script.txt")
+        words.write_text(script, encoding="utf-8")
+        command[1:1] = ["-d", words]
     try:
         process = start(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except OSError as error:

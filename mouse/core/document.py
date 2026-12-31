@@ -51,6 +51,7 @@ class Content:
     style: str = "real"  # the user's own face; "drawn" is for projects from before that
     real: RealFace = RealFace()
     language: str = "en"
+    script: str = ""  # what is said in the recording, if the user wrote it down
     edges: Edges = Edges()
     parts: tuple[Part, ...] | None = None  # None until the face has been placed
     face_set: str = "paper"

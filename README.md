@@ -16,7 +16,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | M7: export screens | Done |
 | M8: opening animation, settings, accessibility, design check | Done |
 | M9: Windows app | Built on GitHub; being tested on a real PC |
-| Real face, video of yourself, Go Live for OBS | Done on the Mac; see `SPEC.md` for what still needs a real camera, OBS or Windows |
+| Real face, video of yourself, Mouth Set, Go Live for OBS | Done on the Mac; see `SPEC.md` for what still needs a real camera, OBS or Windows |
 
 ## Set up (Mac)
 
@@ -40,6 +40,17 @@ your face, then export the video. "Save" keeps everything as a `.mouse` project.
 - On "Your face", drag the picture to move the face. The sliders change its size, colour
   and movement. "Lips earlier or later" is only for fine-tuning; 0 is right.
 
+### Only a voice recording: the Mouth Set
+
+If there is only a voice recording, choose "Use only a voice recording". The first time, Mouse
+asks for your Mouth Set: a guided minute in front of the camera, one sound after another.
+
+- Afterwards, choose a sound to see it again, record any one again, or delete everything.
+- The recordings stay in Mouse's data folder on this computer (`mouth set`) and go nowhere else.
+- M, B and P are found by comparing the recording with your own "pa, ba, ma" and "ta, da, ka".
+- For English, typing what is said makes the lips more accurate.
+- A video of yourself always looks better: it shows your real lips.
+
 Projects made before this version open with their drawn face, without ears. The Face
 Editor and the moods screen below are for those.
 
@@ -49,6 +60,10 @@ On Home, press "Go Live", choose a camera and an object, then "Start". The setup
 that screen shows how to add the picture to OBS (Syphon on a Mac, Spout2 on Windows, or a
 plain window on a green background). The sync test gives the delay to type into OBS.
 Live video is never saved.
+
+"Only my voice" is for when there is no camera. The microphone moves the lips, using your
+Mouth Set. It is a guess from the sound and a moment late: closed lips and a wide open mouth
+are usually right, sounds in between often are not. Use the camera whenever you can.
 
 If the wrong thing was cut out, press "Pick the object" and draw a box around the
 right one. "Try again" looks again around what is kept. The brushes fix details.

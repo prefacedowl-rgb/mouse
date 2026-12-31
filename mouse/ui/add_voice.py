@@ -9,15 +9,18 @@ import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtMultimedia import QMediaDevices
+from PySide6.QtWidgets import QPlainTextEdit
 
 from mouse.app.tasks import Task
 from mouse.audio.recorder import Recorder
 from mouse.audio.voice import Voice, read_voice
 from mouse.core.document import VIDEO_TYPES, VOICE_TYPES, Document, Media
+from mouse.core.project_file import LONGEST_SCRIPT
+from mouse.film import mouth_set
 from mouse.film.recorder import SUFFIX, VideoRecorder
 from mouse.film.video import check_video
-from mouse.live.camera import camera_order
+from mouse.ui import theme
+from mouse.ui.devices import DevicePickers
 from mouse.ui.player import PlayerBar, clock
 from mouse.ui.stage import CameraStage, Card, Screen
 from mouse.ui.widgets import Button, Note, Picker, SidePanel, Toolbar, Wave, text
@@ -59,21 +62,27 @@ class AddVoice(Screen):
         self.other_video_button = Button("Choose a video", "folder", "outline", on_click=self.choose_video.emit)
         self.file_button = Button("Choose another recording", "sound", "outline", on_click=lambda: self._only_voice(self.choose.emit))
         self.record_button = Button("Record again", "microphone", "outline", on_click=lambda: self._only_voice(self.start_recording))
-        self.camera_picker, self.microphone_picker = Picker("Camera", {}), Picker("Microphone", {})
-        for picker in (self.camera_picker, self.microphone_picker):
-            picker.activated.connect(lambda _: self._open_again())
-        self._camera_label, self._microphone_label = text("Camera", weight=600), text("Microphone", weight=600)
+        self.devices = DevicePickers()
+        self.devices.changed.connect(self._open_again)
         self.film_button = Button("Start recording", "camera", "hero", on_click=self.film)
         self.close_button = Button("Cancel", kind="outline", on_click=self._cancel)
-        self._live = Wave()
-        self._live.live = True
+        self._script_label = text("What is said (optional)", weight=600)
+        self.script = QPlainTextEdit()
+        self.script.setAccessibleName("What is said")
+        self.script.setPlaceholderText("Type or paste the words here for more accurate lips.")
+        self.script.setTabChangesFocus(True)
+        self.script.setFixedHeight(110)
+        self.script.textChanged.connect(self._write_script)
+        self._script_note = text("", 13, mute=True, wrap=True)
+        self.set_button = Button("Your Mouth Set", "camera", "outline", on_click=self.wants_mouth_set.emit)
         side = SidePanel()
         side.add(self._heading, self._about, spacing=6)
         side.add(self.note)
         side.add(self._language_label, self.language, self._language_help, spacing=6)
-        side.add(self._camera_label, self.camera_picker, self._microphone_label, self.microphone_picker, self._live, spacing=6)
+        side.add(self._script_label, self.script, self._script_note, spacing=6)
+        side.add(self.devices)
         side.add(self.film_button, self.close_button, spacing=8)
-        side.add(self.video_button, self.other_video_button, self.file_button, self.record_button, spacing=8)
+        side.add(self.video_button, self.other_video_button, self.file_button, self.record_button, self.set_button, spacing=8)
         side.column.addStretch()
         self.build(toolbar, self.stage, side, self.player)
         self.recorder = Recorder(self)
@@ -88,7 +97,7 @@ class AddVoice(Screen):
         self._looking = QTimer(self)
         self._looking.setInterval(33)
         self._looking.timeout.connect(self._show_camera)
-        self.has_mouth_set = lambda: False  # the window says
+        self.after_mouth_set = None  # what to go on with once there is one
 
     def show_document(self, document: Document | None) -> None:
         self._stop()
@@ -113,6 +122,8 @@ class AddVoice(Screen):
             widget.setVisible(ready and not video)
         for widget in (self.file_button, self.record_button):
             widget.setVisible(ready)
+        self.set_button.setVisible(ready and real and not video)
+        self._show_script()
         for widget in (self.video_button, self.other_video_button):
             widget.setVisible(ready and real)
         self.video_button.setText("Record a new video" if video else "Record a video of yourself")
@@ -125,8 +136,29 @@ class AddVoice(Screen):
         return self._document is not None and self._document.content.style == "real"
 
     def _show_camera_controls(self, on: bool) -> None:
-        for widget in (self._camera_label, self.camera_picker, self._microphone_label, self.microphone_picker, self._live, self.film_button, self.close_button):
+        self.devices.allow_change(on)
+        for widget in (self.devices, self.film_button, self.close_button):
             widget.setVisible(on)
+
+    def _show_script(self) -> None:
+        """Writing down the words only helps where the lips come from the sound, and only for English."""
+        document = self._document
+        on = self.player.isVisibleTo(self) and self._is_real and not document.content.has_video and document.content.language == "en"
+        for widget in (self._script_label, self.script, self._script_note):
+            widget.setVisible(on)
+        if on and self.script.toPlainText() != document.content.script:
+            self.script.setPlainText(document.content.script)
+
+    def _write_script(self) -> None:
+        words = self.script.toPlainText()
+        if self._document is None or not self.script.isVisibleTo(self) or words == self._document.content.script:
+            return
+        if len(words) > LONGEST_SCRIPT:
+            self._script_note.setText("This text is too long. Leave out what isn’t said in the recording.")
+            return
+        self._script_note.setText("")
+        self._document.update(script=words)
+        self.changed.emit()
 
     def _ask(self) -> None:
         self._show_ready(False)
@@ -143,7 +175,7 @@ class AddVoice(Screen):
 
     def _only_voice(self, then) -> None:
         """A recording has no face, so it needs the pictures of the Mouth Set."""
-        if self._is_real and not self.has_mouth_set():
+        if self._is_real and not mouth_set.is_complete():
             self.after_mouth_set = then
             self.wants_mouth_set.emit()
         else:
@@ -239,21 +271,11 @@ class AddVoice(Screen):
         self._stop()
         self.note.say("")
         self._show_ready(False)
-        self._list_devices()
         self._heading.setText("Get ready")
         self._about.setText("Look at the camera, keep your whole face in the picture, and put a light in front of you, not behind you.")
         self.stage.show_card(Card("Starting the camera…", "Your computer may ask if Mouse can use the camera and the microphone.",
                                   Button("Cancel", kind="outline", on_click=self._cancel), busy=True))  # fmt: skip
-        cameras = [d.id().data() for d in QMediaDevices.videoInputs()]
-        number, order = max(0, self.camera_picker.currentIndex()), camera_order(cameras)
-        self.films.open(order[number] if number < len(order) else 0, bytes.fromhex(self.microphone_picker.currentData() or ""))
-
-    def _list_devices(self) -> None:
-        for picker, devices, name in ((self.camera_picker, QMediaDevices.videoInputs(), "camera"),
-                                      (self.microphone_picker, QMediaDevices.audioInputs(), "microphone")):  # fmt: skip
-            wanted = picker.currentData()
-            picker.show_options({d.id().data().hex(): d.description() for d in devices} or {"": f"No {name} found"})
-            picker.pick(wanted)
+        self.devices.open(self.films)
 
     def _open_again(self) -> None:
         if self.films.is_open and not self.films.is_recording:
@@ -283,7 +305,7 @@ class AddVoice(Screen):
 
     def _film_level(self, level: float) -> None:
         self._loudest = max(self._loudest, level)
-        self._live.add_live(level)
+        self.devices.wave.add_live(level)
 
     def film(self) -> None:
         """Start, and later stop."""
@@ -300,8 +322,7 @@ class AddVoice(Screen):
         self.film_button.setText("Stop recording")
         self.film_button.icon_name = "stop"
         self._about.setText("Speak normally. Everything stays on this computer.")
-        for widget in (self._camera_label, self.camera_picker, self._microphone_label, self.microphone_picker):
-            widget.hide()
+        self.devices.allow_change(False)
 
     def _filmed(self, path: Path) -> None:
         if self._document is not None and path.parent == self._document.folder:
@@ -349,6 +370,7 @@ class AddVoice(Screen):
 
     def _pick_language(self) -> None:
         self._document.update(language=self.language.currentData())
+        self._show_script()
         self.changed.emit()
 
     def _stop(self) -> None:

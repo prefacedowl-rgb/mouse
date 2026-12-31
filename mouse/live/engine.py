@@ -18,6 +18,7 @@ from mouse.live.camera import CameraReader, CameraWish
 from mouse.live.outputs import obs_output
 from mouse.live.priority import full_speed
 from mouse.live.slot import Slot
+from mouse.live.voice import LiveVoice
 from mouse.render.live import LiveRenderer, LookSettings
 from mouse.tracking.face import FaceTracker
 from mouse.tracking.steady import HOLD, HeadMovement, Hold
@@ -66,9 +67,10 @@ class Readings:
 class Engine:
     """Start it, change `settings` whenever you like, and look at `newest`, `camera_picture` and `readings`."""
 
-    def __init__(self, settings: LiveSettings, rgb: np.ndarray, mask: np.ndarray, open_camera: Callable | None = None, make_output=obs_output):
+    def __init__(self, settings: LiveSettings, rgb: np.ndarray, mask: np.ndarray, open_camera: Callable | None = None, make_output=obs_output,
+                 voice: LiveVoice | None = None):  # fmt: skip
         self.settings = settings
-        self._open_camera, self._make_output = open_camera, make_output
+        self._open_camera, self._make_output, self._voice = open_camera, make_output, voice
         self._pictures, self._faces = Slot(), Slot()
         self._object, self._object_changed = (rgb, mask), True
         self._head = HeadMovement()
@@ -89,17 +91,27 @@ class Engine:
     # For the window
 
     def start(self) -> "Engine":
+        if self._voice is not None:
+            self._run((self._speak, "speaking"), (self._draw, "drawing"))
+            return self
         quality = QUALITIES[self.settings.quality]
         wish = CameraWish(self.settings.camera, *quality.camera, self.settings.fps)
         extra = {"open_camera": self._open_camera} if self._open_camera else {}
         self._camera = CameraReader(wish, self._pictures, **extra)
         self._camera.mirror = self.settings.mirror
-        self._threads = [threading.Thread(target=self._guard, args=(work,), name=name, daemon=True)
-                         for work, name in ((self._track, "tracking"), (self._draw, "drawing"))]  # fmt: skip
-        for thread in self._threads:
-            thread.start()
+        self._run((self._track, "tracking"), (self._draw, "drawing"))
         self._camera.start()
         return self
+
+    def _run(self, *jobs: tuple[Callable[[], None], str]) -> None:
+        self._threads = [threading.Thread(target=self._guard, args=(work,), name=name, daemon=True) for work, name in jobs]
+        for thread in self._threads:
+            thread.start()
+
+    def hear(self, mono: np.ndarray, rate: int, now: float) -> None:
+        """Sound from the microphone, when there is no camera."""
+        if self._voice is not None:
+            self._voice.hear(mono, rate, now)
 
     def stop(self) -> None:
         self._stop.set()
@@ -154,6 +166,17 @@ class Engine:
                 picture, seconds = item
                 self._faces.put((picture, tracker.track(picture, seconds), seconds))
 
+    def _speak(self) -> None:
+        """Instead of the camera and tracking: a face for every picture, from the newest sound."""
+        begin, count, heard = time.monotonic(), 0, -np.inf
+        while not self._stop.wait(max(0.0, begin + count / self.settings.fps - time.monotonic())):
+            now = time.monotonic()
+            count = max(count + 1, int((now - begin) * self.settings.fps))
+            # The delay is counted from when the sound came, if there was any new sound.
+            newest = self._voice.heard_at
+            since, heard = (newest if newest > heard else now), max(heard, newest)
+            self._faces.put((*self._voice.at(now), since))
+
     def _draw(self) -> None:
         output, renderer, seen = None, None, -np.inf
         hold = Hold()
@@ -179,16 +202,19 @@ class Engine:
                     opening = None
                     if item is not None and not self.frozen:
                         picture, face, seconds = item
-                        self.camera_picture = picture
-                        self._last_seen = face is not None, face.scale * 14 if face else 0.0, float(picture[::16, ::16].mean())
-                        self._head.update(face, picture.shape[0], seconds)
+                        if self._voice is None:
+                            self.camera_picture = picture
+                            self._last_seen = face is not None, face.scale * 14 if face else 0.0, float(picture[::16, ::16].mean())
+                            self._head.update(face, picture.shape[0], seconds)
+                        else:
+                            self._last_seen = True, 1000.0, 128.0
                         if face is not None:
                             seen = now
                             renderer.show_face(picture, face, look)
                             opening = float(np.linalg.norm(face.straight[13] - face.straight[14]))
                     if not self.frozen:
                         renderer.fade_face(1 - (now - seen - HOLD) / 0.5)
-                        hold = self._head.at(now, look.strength)
+                        hold = self._head.at(now, look.strength) if self._voice is None else self._voice.hold(now, look)
                     if self.hidden:
                         renderer.clear()
                     else:

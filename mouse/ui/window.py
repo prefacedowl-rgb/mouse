@@ -34,6 +34,7 @@ from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
 from mouse.ui.mac import hide_system_title
 from mouse.ui.moods import MoodsScreen
+from mouse.ui.mouth_set import MouthSetScreen
 from mouse.ui.opening import Opening
 from mouse.ui.preferences import Preferences
 from mouse.ui.real_face import RealFaceScreen
@@ -110,8 +111,8 @@ class Window(QWidget):
         self.stack = QStackedWidget()
         self.home, self.photo, self.voice, self.cutout, self.face = Home(), AddPhoto(), AddVoice(), CutOut(), FaceScreen()
         self.real = RealFaceScreen()  # the face step of new projects; the Face Editor and Moods are for older ones
-        self.moods, self.export, self.live = MoodsScreen(), ExportScreen(settings), GoLive(settings)
-        for screen in (self.home, self.live, self.photo, self.voice, self.cutout, self.real, self.face, self.moods, self.export):
+        self.moods, self.export, self.live, self.mouths = MoodsScreen(), ExportScreen(settings), GoLive(settings), MouthSetScreen()
+        for screen in (self.home, self.live, self.photo, self.voice, self.cutout, self.real, self.face, self.moods, self.export, self.mouths):
             self.stack.addWidget(screen)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -147,6 +148,7 @@ class Window(QWidget):
         home.new.connect(self.new_project)
         home.live.connect(lambda: self.show_screen(self.live))
         self.live.back.connect(self._leave_live)
+        self.live.wants_mouth_set.connect(self._mouth_set_for_live)
         self.live.choose_photo.connect(self._photo_for_live)
         self.live.choose_project.connect(self._project_for_live)
         home.dropped.connect(self._dropped_on_home)
@@ -170,6 +172,9 @@ class Window(QWidget):
         cutout.finished.connect(self._feed_face)
         real = self.real
         voice.choose_video.connect(self.choose_video)
+        voice.wants_mouth_set.connect(lambda: self.show_mouth_set(voice))
+        self.mouths.back.connect(self._leave_mouth_set)
+        self.mouths.ready.connect(self._use_mouth_set)
         real.back.connect(lambda: self.show_screen(cutout))
         real.next.connect(self._go_to_export)
         real.got_further.connect(self._feed_export)
@@ -346,6 +351,26 @@ class Window(QWidget):
             return False
         self.show_home()
         return True
+
+    def show_mouth_set(self, before: QWidget) -> None:
+        self._before_mouths = before
+        self.show_screen(self.mouths)
+        self.mouths.open()
+
+    def _mouth_set_for_live(self) -> None:
+        if not self.live.is_live or self.ask("Stop the live picture?", "Your object will disappear from OBS and other apps.",
+                                             {"stop": "Stop", "cancel": "Stay live"}) == "stop":  # fmt: skip
+            self.show_mouth_set(self.live)
+
+    def _leave_mouth_set(self) -> None:
+        self.voice.after_mouth_set = None
+        self.show_screen(self._before_mouths)
+
+    def _use_mouth_set(self) -> None:
+        then, self.voice.after_mouth_set = self.voice.after_mouth_set, None
+        self.show_screen(self._before_mouths)
+        if then is not None and self._before_mouths is self.voice:
+            then()
 
     def _go_to_export(self) -> None:
         moment = self.real.seconds if self.is_real else self.moods.timeline.playhead  # the export screen shows the same moment
