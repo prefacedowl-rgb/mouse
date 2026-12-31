@@ -8,3 +8,4 @@ __pycache__/
 /assets/models/*.onnx
 # Made on this computer
 /out/
+/reference/

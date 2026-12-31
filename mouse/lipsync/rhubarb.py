@@ -23,6 +23,7 @@ from mouse.core.paths import cache_folder, program
 from mouse.core.process import start, stop
 from mouse.lipsync.chunks import split_points, write_chunk
 from mouse.lipsync.timeline import MouthTimeline
+from mouse.lipsync.vowels import check_vowels
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +69,8 @@ def find_mouth_shapes(
         with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
             piece = Path(folder) / "piece.wav"
             write_chunk(wav, start, end, piece)
-            return _chunk_cues(piece, recognizer, 1 if len(chunks) > 1 else _workers(), report, stop_all)
+            cues, guessed = _chunk_cues(piece, recognizer, 1 if len(chunks) > 1 else _workers(), report, stop_all)
+            return cues if guessed else check_vowels(cues, *soundfile.read(piece)), guessed
 
     with ThreadPoolExecutor(max_workers=min(len(chunks), _workers())) as pool:
         tasks = [pool.submit(work, index) for index in range(len(chunks))]

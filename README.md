@@ -107,6 +107,8 @@ a Windows PC with Python 3.11 instead:
 - `.mov` and `.webm` are transparent, `.mp4` has a flat green, blue or magenta
   background, and `.png` saves one picture (`--at 2.5` picks the time).
 - For recordings not in English, add `--language hi` (or any other code).
+- Rhubarb finds the mouth shapes, then Mouse checks each vowel against the sound and corrects clear mistakes.
+- What Mouse is becoming, and the order of work, is in `SPEC.md`.
 - Place the face with `--face-at 0.5,0.46` and `--face-size 1.3`.
 - Add moods with `--moods 0:happy,4.5:sad`: each lasts until the next one.
   Moods: neutral, happy, sad, angry, surprised, calm, excited.
