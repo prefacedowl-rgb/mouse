@@ -84,7 +84,7 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 | 6 | Mouth Set and audio-only mode, also live | Done, tested with a drawn person and computer voices; a real person not yet tried |
 | 7 | Mac version, with Syphon | Done: `Mouse.app` for Apple Silicon, tried without camera and microphone. Not signed by Apple |
 | 8 | Optional `.glb` objects | Done, tested with a mug made for the tests |
-| 9 | Full tests, packaging, licences | |
+| 9 | Full tests, packaging, licences | Done on the Mac. Needs a new Windows build, and the tests in `TRY_IT.md` |
 
 ## Tests that must pass at the end
 

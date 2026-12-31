@@ -15,8 +15,8 @@ A desktop app for Windows and Mac that makes any object talk.
 | M6: moods timeline | Done |
 | M7: export screens | Done |
 | M8: opening animation, settings, accessibility, design check | Done |
-| M9: Windows app | Built on GitHub; being tested on a real PC |
-| Real face, video of yourself, Mouth Set, Go Live for OBS | Done on the Mac; see `SPEC.md` for what still needs a real camera, OBS or Windows |
+| M9: Windows app | An early version was built. A new build with everything below is still needed |
+| Real face, video of yourself, Mouth Set, Go Live for OBS | Done on the Mac; `TRY_IT.md` has the tests that need a real camera, OBS or Windows |
 | Mac app, 3D objects | Done |
 
 ## Set up (Mac)
@@ -80,6 +80,8 @@ Live video is never saved.
 "Only my voice" is for when there is no camera. The microphone moves the lips, using your
 Mouth Set. It is a guess from the sound and a moment late: closed lips and a wide open mouth
 are usually right, sounds in between often are not. Use the camera whenever you can.
+
+## The other screens
 
 If the wrong thing was cut out, press "Pick the object" and draw a box around the
 right one. "Try again" looks again around what is kept. The brushes fix details.
@@ -159,7 +161,7 @@ It can only be built on Windows. GitHub does it when asked:
 
     gh workflow run windows.yml
 
-The finished zip is under "Releases" in the private repository, as a draft. To build it on
+The finished zip is under "Releases" in the GitHub repository, as a draft. To build it on
 a Windows PC with Python 3.11 instead:
 
     pip install -r requirements-dev.txt
@@ -208,6 +210,23 @@ Measured with one hour of speech, 1080p, on the development Mac (10 cores):
 Five minutes as MOV took 3.5 minutes and 6.3 GB, so an hour needs about 75 GB.
 The two one-hour videos were made at the same time. The memory figures are samples from the
 export itself; cutting out a new photo briefly needs 9-10 GB.
+
+Real face, with one hour of video (720p, uneven frame times, a drawn person): lips and sound were never
+more than 27 ms apart, which is less than one picture (33 ms). Following the face took 5 minutes, the green
+screen MP4 20 minutes, and memory stayed under 1.4 GB. To repeat it:
+
+    .venv/bin/python tools/check_hour.py 60 out/hour
+
+## Two hours live
+
+Measured on a Mac with an M4, with a pretend camera (30 fps) and Syphon, but without OBS or a game:
+
+- One reading a minute: 29.9-30.1 fps, except while the camera was unplugged. 2 pictures dropped, both in the first minute.
+- 8-12 ms from camera picture to output, 13 ms at worst. The camera's own delay comes on top.
+- Memory went down from 520 to 324 MB and did not grow in the last 80 minutes.
+- The camera was "unplugged" once, for ten seconds. Mouse said so and carried on by itself.
+
+To repeat it (120 is minutes): `.venv/bin/python tools/soak_live.py 120`
 
 ## Try the cut-out
 
