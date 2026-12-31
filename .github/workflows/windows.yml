@@ -52,6 +52,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python build_app/make_test_project.py out/try/test.mouse
           Copy-Item samples/box.jpg, samples/voice.wav out/try
+          Copy-Item (Join-Path $env:pythonLocation 'Lib/site-packages/PySide6/opengl32sw.dll') out/try -ErrorAction Continue
           "{0:n0} MB in {1} files" -f ((Get-ChildItem out/dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem out/dist -Recurse -File).Count
           Get-ChildItem out/dist/Mouse/_internal -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 Length, Name
       - name: Save the app

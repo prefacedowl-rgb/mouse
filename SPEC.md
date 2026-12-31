@@ -6,6 +6,7 @@ The newest decisions win. This version includes the update "real face, correct l
 ## Rules that always apply
 
 - Everything runs on this computer: no accounts, paid services, tracking or internet use inside the app.
+  ONNX Runtime stays at 1.28: newer official versions send usage reports. A test looks for that code.
 - `design/` is final for layout, colours, fonts, spacing and wording. New screens follow it.
 - No fake buttons or placeholder results. If something can't be done, say so and suggest an alternative.
 - Ask before any download, and before creating or pushing a repository. Record source, version and checksum.
@@ -81,8 +82,8 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 | 4 | Go Live screen, guide, sync test, hotkeys, quality modes | Done |
 | 5 | Video file mode and export; ears removed everywhere | Done, tested with drawn faces; a real recording not yet tried |
 | 6 | Mouth Set and audio-only mode, also live | Done, tested with a drawn person and computer voices; a real person not yet tried |
-| 7 | Mac version, with Syphon | |
-| 8 | Optional `.glb` objects | |
+| 7 | Mac version, with Syphon | Done: `Mouse.app` for Apple Silicon, tried without camera and microphone. Not signed by Apple |
+| 8 | Optional `.glb` objects | Done, tested with a mug made for the tests |
 | 9 | Full tests, packaging, licences | |
 
 ## Tests that must pass at the end

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from mouse.core.errors import Cancelled, MouseError
+from mouse.core.onnx import onnxruntime as ort
 from mouse.cutout.find import find_object
 
 INPUT_SIZE = 1024

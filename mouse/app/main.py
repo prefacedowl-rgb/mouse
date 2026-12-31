@@ -12,7 +12,7 @@ def main() -> int:
 
         return find_object(sys.argv[2:])
 
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QApplication
 
     from mouse.app.logs import start_logging
@@ -21,7 +21,24 @@ def main() -> int:
     from mouse.ui.icons import app_icon
     from mouse.ui.window import Window
 
-    application = QApplication(sys.argv)
+    class Application(QApplication):
+        """A Mac doesn't put a double-clicked project in sys.argv: it sends it, perhaps while Mouse is still starting."""
+
+        window, waiting = None, None
+
+        def event(self, event) -> bool:
+            if event.type() == QEvent.Type.FileOpen and event.file().lower().endswith(".mouse"):
+                self.waiting = Path(event.file())
+                self.open_waiting()
+                return True
+            return super().event(event)
+
+        def open_waiting(self) -> None:
+            if self.window is not None and self.waiting is not None:
+                path, self.waiting = self.waiting, None
+                self.window.open_project(path)
+
+    application = Application(sys.argv)
     application.setApplicationName("Mouse")
     application.setStyle("Fusion")
     application.styleHints().setTabFocusBehavior(Qt.TabFocusBehavior.TabFocusAllControls)
@@ -36,4 +53,6 @@ def main() -> int:
         window.open_project(Path(sys.argv[1]))
     elif settings.plays_opening and not theme.reduced_motion():
         window.play_opening()
+    application.window = window
+    application.open_waiting()
     return application.exec()

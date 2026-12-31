@@ -89,7 +89,7 @@ def test_hdr_phones_look_ordinary(tmp_path):
     picture = np.repeat(np.repeat(np.rint(signal * 65535).astype(np.uint16)[None], 120, 1), 180, 0).reshape(180, 360, 3)
     raw = tmp_path / "hdr.mp4"
     subprocess.run([program("ffmpeg"), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", "360x180", "-r", "30", "-i", "-", "-vf",
-                    "scale=out_color_matrix=bt2020nc:out_range=tv,format=yuv420p10le,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc", "-c:v", "libx265", "-x265-params", "log-level=none", "-crf", "8",
+                    "scale=out_color_matrix=bt2020nc:out_range=tv,format=yuv420p10le,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc", "-c:v", "libvpx-vp9", "-crf", "8", "-b:v", "0",
                     "-color_trc", "arib-std-b67", "-color_primaries", "bt2020", "-colorspace", "bt2020nc", raw],
                    input=picture.tobytes() * 5, check=True)  # fmt: skip
     hdr = look_at(raw).hdr

@@ -134,3 +134,20 @@ def test_skin_takes_the_colour_of_the_object(tracker, renderer, skin):
 def test_mouse_never_loads_mediapipes_reporting():
     code = "import sys, mouse.tracking.face as f; f.FaceTracker(); sys.exit('mediapipe' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_onnx_runtime_sends_nothing(tmp_path):
+    """From 1.29 on it has a part that sends usage reports to Microsoft. That part must not be there at all."""
+    from pathlib import Path
+
+    from mouse.core.onnx import onnxruntime
+
+    parts = [p for p in Path(onnxruntime.__file__).parent.rglob("*") if p.suffix in {".so", ".dylib", ".dll", ".pyd"}]
+    assert parts and not [p.name for p in parts if any(word in p.read_bytes() for word in (b"cpp-client-telemetry", b"Microsoft12Applications", b"ORT_DISABLE_TELEMETRY"))]
+    code = "import numpy as np; from mouse.tracking.face import FaceTracker; FaceTracker().track(np.zeros((480, 640, 3), np.uint8), 0.0)"
+    import os
+
+    home = {name: str(tmp_path) for name in ("HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE")}
+    subprocess.run([sys.executable, "-c", code], check=True, env={**os.environ, **home})
+    left = [p for p in tmp_path.rglob("*") if p.is_file() and "mouse" not in str(p.relative_to(tmp_path)).lower()]
+    assert not left  # no identity number, no waiting reports

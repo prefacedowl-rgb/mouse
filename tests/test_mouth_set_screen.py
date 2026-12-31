@@ -22,7 +22,7 @@ from mouse.ui.window import Window
 RATE = 48000
 
 
-def until(ready, seconds=90):
+def until(ready, seconds=180):
     """Recording and finding faces takes long when other tests run at the same time."""
     wait(ready, seconds)
 

@@ -40,6 +40,7 @@ from mouse.film.video import check_video
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.render.face_set import face_set_names
 from mouse.render.renderer import Renderer
+from mouse.render.solid import Solid
 
 SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "bounce": "head bounce"}
 SLIDER_FIELDS = {"blink": "blinking", "brows": "brow_movement", "bounce": "bounce"}
@@ -67,10 +68,11 @@ def _moods(text: str, seconds: float) -> tuple[MoodSpan, ...]:
 def _arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mouse", description="Make any object talk.")
     parser.add_argument("--project", type=Path, help="a .mouse file saved by the app, instead of --photo and --audio")
-    parser.add_argument("--photo", type=Path)
+    parser.add_argument("--photo", type=Path, help="a photo of the object, or a 3D model of it (.glb)")
+    parser.add_argument("--front", type=_pair, default=(0.0, 0.0), metavar="TURN,TILT", help="degrees, for a 3D model: which side gets the face")
     parser.add_argument("--video", type=Path, help="a video of you talking: your own eyes, nose and lips go onto the object")
     parser.add_argument("--audio", type=Path, help="with a drawn face, like in older projects")
-    parser.add_argument("--out", type=Path, required=True, nargs="+", help="files ending in .mov, .webm, .mp4 or .png")
+    parser.add_argument("--out", type=Path, default=[], nargs="+", help="files ending in .mov, .webm, .mp4 or .png")
     parser.add_argument("--language", default="en", help="en for English; anything else works by sound alone")
     parser.add_argument("--face", choices=face_set_names())
     parser.add_argument("--face-at", type=_pair, help="middle of the face, as fractions of the photo, like 0.5,0.4")
@@ -85,6 +87,7 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--quality", default="1080p", choices=list(QUALITIES))
     parser.add_argument("--key", default="auto", choices=["auto", *KEY_COLOURS], help="green screen colour")
     parser.add_argument("--at", type=float, default=0.0, help="time in seconds for a .png picture")
+    parser.add_argument("--check-live", type=float, metavar="SECONDS", help="send a drawn test picture to OBS for so long, without a camera")
     return parser
 
 
@@ -98,6 +101,13 @@ def _show(label: str, part: float) -> None:
 
 
 def run(options: argparse.Namespace) -> None:
+    if options.check_live:
+        from mouse.live.check import send_test_picture
+
+        print(send_test_picture(options.check_live))
+        return
+    if not options.out:
+        raise MouseError("Say where the video should go, like --out talk.mov.")
     for target in options.out:
         if target.suffix.lower() not in {".png", *(f.suffix for f in FORMATS.values())}:
             raise MouseError(f"“{target.name}” must end in .mov, .webm, .mp4 or .png.")
@@ -116,7 +126,10 @@ def run(options: argparse.Namespace) -> None:
             make = _make
             if document.content.style == "real":
                 make = partial(_make_real, source=options.audio)
-            if document.painted is None:
+            if document.content.is_solid:
+                photo = document.photo()
+                make(options, photo.rgb, photo.alpha, document.content, solid=photo.solid)
+            elif document.painted is None:
                 make(options, *cut_out(document.photo()), document.content)
             elif not document.painted.any():
                 raise MouseError("Nothing is kept in this project’s cut-out. Fix it in the app first.")
@@ -127,18 +140,21 @@ def run(options: argparse.Namespace) -> None:
         return
     if not options.photo or not (options.video or options.audio):
         raise MouseError("Give a --photo with a --video of you talking, or a --project saved by the app.")
-    photo = load_photo(options.photo)
-    if photo.is_small:
+    photo = load_photo(options.photo, options.front)
+    if photo.is_small and photo.solid is None:
         print("Note: this photo is small, so the video may look soft.")
-    print("Cutting out the object…", flush=True)
+    if photo.solid is None:
+        print("Cutting out the object…", flush=True)
+    elif not options.video:
+        raise MouseError("A 3D model needs a --video of you talking.")
     rgb, mask = cut_out(photo)
     if options.video:
-        _make_real(options, rgb, mask, Content(), options.video)
+        _make_real(options, rgb, mask, Content(), options.video, photo.solid)
     else:
         _make(options, rgb, mask)
 
 
-def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content, source: Path) -> None:
+def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content, source: Path, solid: Solid | None = None) -> None:
     is_video = source.suffix.lower() in VIDEO_TYPES
     if is_video:
         check_video(source)
@@ -153,7 +169,7 @@ def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, c
     if played.note:
         print(f"Note: {played.note}")
     options.audio, face = source, content.real
-    film = Film(rgb, mask, face, played.head, lambda: played.make_actor(face.mirror), (round(seconds * 16000), 16000))
+    film = Film(rgb, mask, face, played.head, lambda: played.make_actor(face.mirror), (round(seconds * 16000), 16000), solid)
     renderer = film.renderer(QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
     try:
         for target in options.out:

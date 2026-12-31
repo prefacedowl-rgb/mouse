@@ -87,6 +87,18 @@ if (-not $started.HasExited) {
 }
 if (-not $started.HasExited) { $started.Kill() }
 
+Write-Host "`n--- A real face"
+# This test computer has no graphics card, so Mesa draws in software, only for this check.
+$pretend = Join-Path (Split-Path $cli) "opengl32.dll"
+if (Test-Path "$Samples\opengl32sw.dll") { Copy-Item "$Samples\opengl32sw.dll" $pretend }
+Copy-Item "$Samples\me.mp4" "$place\já मैं.mp4"
+$clock.Restart()
+& $cli --photo "$place\मेरा डिब्बा.jpg" --video "$place\já मैं.mp4" --quality 720p --out "$Results\real.webm" "$Results\real.png"
+Check "a video of a person talks on the object ($([int]$clock.Elapsed.TotalSeconds) s)" ($LASTEXITCODE -eq 0 -and (Test-Path "$Results\real.webm"))
+& $cli --check-live 3 | Tee-Object -Variable said
+Check "test pictures go to Spout" ($LASTEXITCODE -eq 0 -and "$said" -match "Spout")
+Remove-Item $pretend -ErrorAction SilentlyContinue
+
 Write-Host "`n--- Cutting out a photo"
 $system = Get-CimInstance Win32_OperatingSystem
 Write-Host ("This computer has {0:n1} GB of memory and {1:n1} GB with its page file." -f ($system.TotalVisibleMemorySize / 1MB), ($system.TotalVirtualMemorySize / 1MB))

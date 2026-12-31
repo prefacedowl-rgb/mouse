@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 import soundfile
 from drawn_face import draw_face
+from talking_video import ENCODER
 
+from mouse.audio.convert import AAC
 from mouse.core.paths import program
 from mouse.film.mouth_set import BLINK, PROMPTS, TALKING, TONGUE_SAYS, Take, keep, new_take
 
@@ -44,7 +46,7 @@ def record_set(where: Path, prompts=PROMPTS, light: float = 1.0, fps: int = 15) 
     size = 640, 480
     path, begin, takes, sound = new_take(where), 0.0, {}, []
     command = [program("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "640x480", "-r", str(fps), "-i", "-", "-i", where / "sound.wav",
-               "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path]  # fmt: skip
+               *ENCODER, "-pix_fmt", "yuv420p", *AAC, "-shortest", path]  # fmt: skip
     pictures, drawn = [], {}
 
     def draw(opening, wide, teeth, blink=0.0):

@@ -1,4 +1,4 @@
-"""Makes a small .mouse project for trying the packaged app: make_test_project.py test.mouse"""
+"""For trying the packaged app, makes a small older project and, beside it, me.mp4, a drawn person talking: make_test_project.py test.mouse"""
 
 import sys
 import tempfile
@@ -9,7 +9,9 @@ import numpy as np
 import soundfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+from talking_video import make_talking_video  # noqa: E402
 
 from mouse.core.document import Document  # noqa: E402
 from mouse.core.project import default_face  # noqa: E402
@@ -26,6 +28,7 @@ with tempfile.TemporaryDirectory() as folder:
     height, width = mask.shape
     cv2.ellipse(mask, (width // 2, height // 2), (width // 3, height // 3), 0, 0, 360, 255, -1, cv2.LINE_AA)
     document.set_masks(mask, mask.copy())
-    document.update(parts=default_face(mask))
+    document.update(parts=default_face(mask), style="drawn")
     save_project(document, target)
     document.close()
+make_talking_video(target.with_name("me.mp4"))

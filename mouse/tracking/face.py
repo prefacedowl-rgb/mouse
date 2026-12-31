@@ -7,9 +7,9 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
-import onnxruntime
 
 from mouse.core.errors import MouseError
+from mouse.core.onnx import onnxruntime
 from mouse.core.paths import MODELS
 from mouse.tracking.tflite import to_onnx
 

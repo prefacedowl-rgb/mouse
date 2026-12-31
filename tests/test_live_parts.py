@@ -88,7 +88,7 @@ def test_the_shelf_keeps_objects(tmp_path, monkeypatch):
     shelf.save()
     again = Shelf().objects
     assert again == [made]
-    colours, shape = again[0].load()
+    colours, shape, solid = again[0].load()
     assert colours.shape == (40, 50, 3) and tuple(colours[5, 5]) == (10, 200, 30) and shape.all()
     made.picture.write_bytes(b"broken")
     with pytest.raises(MouseError):

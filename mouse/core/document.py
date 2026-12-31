@@ -17,11 +17,13 @@ import numpy as np
 
 from mouse.animation.moods import MoodSpan
 from mouse.core.errors import MouseError
+from mouse.core.model import MODEL_TYPES
 from mouse.core.photo import Photo, load_photo
 from mouse.core.project import Framing, Part, RealFace
 from mouse.lipsync.timeline import MouthFix
 
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
+OBJECT_TYPES = (*PHOTO_TYPES, *MODEL_TYPES)
 VOICE_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 VIDEO_TYPES = (".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi")
 FILE_NAME = re.compile(r"(photo|voice)(-[0-9a-f]{8})?\.[a-z0-9]{2,4}")
@@ -46,7 +48,8 @@ class Edges:
 class Content:
     """Everything in a project except pictures and sound."""
 
-    photo: Media | None = None
+    photo: Media | None = None  # or a 3D object
+    front: tuple[float, float] = (0.0, 0.0)  # of a 3D object: how far it is turned and tilted, in degrees
     voice: Media | None = None  # a recording, or a video of the user talking
     style: str = "real"  # the user's own face; "drawn" is for projects from before that
     real: RealFace = RealFace()
@@ -66,6 +69,10 @@ class Content:
     quality: str = "1080p"
     key_colour: str = "auto"  # auto is the one least like the object
     framing: Framing = Framing()
+
+    @property
+    def is_solid(self) -> bool:
+        return self.photo is not None and Path(self.photo.file).suffix in MODEL_TYPES
 
     @property
     def has_video(self) -> bool:
@@ -116,15 +123,24 @@ class Document:
 
     def copy_photo(self, source: Path) -> tuple[Media, Photo]:
         """Copy a photo in, exactly as it is, without using it yet. This can run in the background."""
-        _check_type(source, PHOTO_TYPES)
+        _check_type(source, self._object_types)
         photo = load_photo(source)
         return self._copy_in(source, "photo"), photo
 
     def use_photo(self, media: Media, photo: Photo) -> None:
         """Everything made from an older photo is cleared."""
         self._photo = photo
-        self.update(photo=media, edges=Edges(), parts=None, real=replace(self.content.real, middle=None))
+        self.update(photo=media, front=(0.0, 0.0), edges=Edges(), parts=None, real=replace(self.content.real, middle=None))
         self.set_masks(None, None)
+
+    def use_front(self, photo: Photo) -> None:
+        """Another side of the 3D object is its front now."""
+        self._photo = photo
+        self.update(front=(photo.solid.turn, photo.solid.tilt), real=replace(self.content.real, middle=None))
+
+    @property
+    def _object_types(self) -> tuple[str, ...]:
+        return OBJECT_TYPES if self.content.style == "real" else PHOTO_TYPES
 
     def copy_voice(self, source: Path) -> Media:
         """Copy a recording in without using it yet, so that this can run in the background."""
@@ -141,11 +157,11 @@ class Document:
         if self._photo is None:
             if self.content.photo is None:
                 raise MouseError("This project has no photo yet. Add one first.")
-            self._photo = load_photo(self.media_path(self.content.photo))
+            self._photo = load_photo(self.media_path(self.content.photo), self.content.front)
         return self._photo
 
     def _copy_in(self, source: Path, kind: str) -> Media:
-        _check_type(source, PHOTO_TYPES if kind == "photo" else VOICE_TYPES if self.content.style == "drawn" else (*VOICE_TYPES, *VIDEO_TYPES))
+        _check_type(source, self._object_types if kind == "photo" else VOICE_TYPES if self.content.style == "drawn" else (*VOICE_TYPES, *VIDEO_TYPES))
         name = f"{kind}-{uuid.uuid4().hex[:8]}{source.suffix.lower()}"
         try:
             shutil.copyfile(source, self.folder / name)

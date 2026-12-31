@@ -17,14 +17,19 @@ A desktop app for Windows and Mac that makes any object talk.
 | M8: opening animation, settings, accessibility, design check | Done |
 | M9: Windows app | Built on GitHub; being tested on a real PC |
 | Real face, video of yourself, Mouth Set, Go Live for OBS | Done on the Mac; see `SPEC.md` for what still needs a real camera, OBS or Windows |
+| Mac app, 3D objects | Done |
 
 ## Set up (Mac)
 
     uv venv --python 3.11 .venv
     uv pip install -r requirements-dev.txt
 
-Rhubarb goes in `bin/macos/` and the models in `assets/models/`. They are too
-large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
+FFmpeg and Rhubarb go in `bin/macos/` and the models in `assets/models/`. They are too
+large for git; `THIRD_PARTY_LICENSES.md` lists where they came from. These two make the
+programs and OpenCV for Apple Silicon from their official sources, with checked checksums:
+
+    build_app/build_mac_programs.sh /tmp/mouse-programs
+    build_app/build_mac_opencv.sh /tmp/mouse-opencv
 
 ## Open the app
 
@@ -39,6 +44,17 @@ your face, then export the video. "Save" keeps everything as a `.mouse` project.
 - The camera and microphone start only when you press the button, with a sign on screen.
 - On "Your face", drag the picture to move the face. The sliders change its size, colour
   and movement. "Lips earlier or later" is only for fine-tuning; 0 is right.
+
+### 3D objects
+
+Instead of a photo you can choose a 3D model, as one `.glb` file. A photo has no sides, so it
+turns only a little; a 3D object turns as far as you do.
+
+- Turn and tilt it until you look at the side where the face should be. That is its front.
+- Then drag the face to its place, once. There is nothing to cut out.
+- It works in projects and in Go Live. Animations inside the model are not played.
+- Models packed with Draco, Meshopt or KTX2 can't be read. Export those again without compression.
+- Mouse brings no models. Check that the licence of yours allows what you want to do.
 
 ### Only a voice recording: the Mouth Set
 
@@ -114,6 +130,23 @@ A `.mouse` file is a zip with the photo and recording exactly as they were, the
 cut-out before and after painting, and the settings. Unsaved work is kept every
 30 seconds in `~/Library/Application Support/Mouse/unsaved` (on Windows
 `%APPDATA%\Mouse\unsaved`) and offered again after a crash. Logs are next to it.
+
+## The Mac app
+
+It needs a Mac with Apple Silicon (M1 or newer) and macOS 14 or newer. Drag `Mouse.app` to
+Applications. It is not signed by Apple, so the first time macOS says it can't check it:
+open System Settings, "Privacy & Security", scroll down and choose "Open Anyway".
+
+To build it, and to try it the way a new user would (without the camera or microphone):
+
+    .venv/bin/python -m PyInstaller --noconfirm --distpath out/mac --workpath out/build build_app/mouse.spec
+    .venv/bin/python build_app/make_test_project.py out/try/test.mouse
+    cp samples/box.jpg samples/voice.wav out/try
+    build_app/check_mac.sh out/mac/Mouse.app out/try out/mac-check
+
+Without a camera, this shows whether pictures can go to OBS from this computer:
+
+    .venv/bin/python -m mouse.cli --check-live 10
 
 ## The Windows app
 

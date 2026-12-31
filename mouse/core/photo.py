@@ -3,11 +3,16 @@
 import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
 from mouse.core.errors import MouseError
+from mouse.core.model import MODEL_TYPES, load_model
+
+if TYPE_CHECKING:
+    from mouse.render.solid import Solid
 
 SMALL_SIDE_WARNING = 500
 LONGEST_SIDE = 4096  # sharp enough for 4K video; bigger photos are shrunk to this
@@ -17,13 +22,27 @@ LONGEST_SIDE = 4096  # sharp enough for 4K video; bigger photos are shrunk to th
 class Photo:
     rgb: np.ndarray  # height x width x 3, uint8
     alpha: np.ndarray | None  # height x width, uint8, only if the file had real transparency
+    solid: "Solid | None" = None  # if this is a 3D object seen from its front
 
     @property
     def is_small(self) -> bool:
         return min(self.rgb.shape[:2]) < SMALL_SIDE_WARNING
 
+    def turned(self, turn: float, tilt: float) -> "Photo":
+        """The same 3D object with another side as its front."""
+        return photo_of(self.solid.turned(turn, tilt))
 
-def load_photo(path: Path) -> Photo:
+
+def photo_of(solid: "Solid") -> Photo:
+    return Photo(solid.view.rgb, solid.view.mask, solid)
+
+
+def load_photo(path: Path, front: tuple[float, float] = (0.0, 0.0)) -> Photo:
+    """A photo, or a 3D object seen from its `front`: how far it is turned and tilted, in degrees."""
+    if path.suffix.lower() in MODEL_TYPES:
+        from mouse.render.solid import Solid
+
+        return photo_of(Solid(load_model(path), *front))
     try:
         with Image.open(path) as opened:
             if opened.format not in {"JPEG", "PNG", "WEBP", "MPO"}:

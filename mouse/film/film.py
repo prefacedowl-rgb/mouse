@@ -11,8 +11,10 @@ import skia
 from mouse.core.project import Framing, RealFace
 from mouse.film.actor import Actor
 from mouse.film.head import HeadTrack
-from mouse.render.live import LiveRenderer, LookSettings, onto, reach, with_room
+from mouse.render.live import LookSettings, onto, reach, with_room
 from mouse.render.renderer import MARGIN, frame_matrix, frame_size
+from mouse.render.solid import Solid, make_renderer
+from mouse.tracking.steady import LIMIT, SOLID_LIMIT
 
 UNITS = 1000  # sizes are whole-ish numbers: this many for half the object's longer side
 
@@ -30,16 +32,26 @@ class Film:
     head: HeadTrack
     make_actor: Callable[[], Actor]
     length: tuple[int, int]  # samples, and samples a second
+    solid: Solid | None = None  # a 3D object instead of a photo
+
+    @property
+    def limit(self) -> float:
+        return LIMIT if self.solid is None else SOLID_LIMIT
 
     @cached_property
     def area(self) -> skia.Rect:
         """Everything the object touches while it moves, with a little clear space around it."""
-        left, top, right, bottom = (side * UNITS for side in reach(self.mask, self.head.holds(self.face.strength)))
+        holds = self.head.holds(self.face.strength, self.limit)
+        left, top, right, bottom = (side * UNITS for side in (reach(self.mask, holds) if self.solid is None else self.solid.reach(holds)))
         edge = MARGIN * max(right - left, bottom - top)
         return skia.Rect.MakeLTRB(left - edge, top - edge, right + edge, bottom + edge)
 
-    def spot(self, x: float, y: float) -> tuple[float, float]:
+    def spot(self, x: float, y: float, seconds: float = 0.0) -> tuple[float, float]:
         """The place on the object, in fractions, that is at (x, y) in the "fit" picture. Places beside the object move onto it."""
+        if self.solid is not None:
+            area = self.area
+            hold = self.head.hold(seconds - self.face.later / 1000, self.face.strength, self.limit)
+            return self.solid.spot(hold, (area.left() + x * area.width()) / UNITS, -(area.top() + y * area.height()) / UNITS)
         mask = with_room(self.mask, cv2.BORDER_CONSTANT, self.mask)
         half = np.array(mask.shape[::-1]) / max(mask.shape)
         area = self.area
@@ -63,7 +75,7 @@ class FilmRenderer:
         self.film, self.length, self._shape = film, film.length, framing.shape
         self.width, self.height = frame_size(film.area, framing.shape, quality)
         self._actor = film.make_actor()
-        self._live = LiveRenderer(film.rgb, film.mask, self.width, self.height, max(2048, min(4096, max(self.width, self.height))))
+        self._live = make_renderer(film.rgb, film.mask, film.solid, self.width, self.height, max(2048, min(4096, max(self.width, self.height))))
         self._moment: tuple | None = None
         self._shown_with: LookSettings | None = None
         self.last: np.ndarray | None = None  # the picture made last
@@ -91,7 +103,7 @@ class FilmRenderer:
             self._live.show_face(*self._moment, self.look)
             self._shown_with = self.look
         self._live.fade_face(self.film.head.presence(when) if self._moment is not None else 0.0)
-        self._live.render(self.film.head.hold(when, self.look.strength), self.look, view=self._view)
+        self._live.render(self.film.head.hold(when, self.look.strength, self.film.limit), self.look, view=self._view)
 
     def premultiplied(self, seconds: float) -> np.ndarray:
         self.draw(seconds)

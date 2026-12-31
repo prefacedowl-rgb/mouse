@@ -15,7 +15,8 @@ from mouse.app.settings import Settings
 from mouse.app.tasks import Task
 from mouse.audio.recorder import Listener
 from mouse.core.errors import MouseError
-from mouse.core.photo import load_photo
+from mouse.core.photo import Photo, load_photo
+from mouse.core.model import MODEL_TYPES
 from mouse.core.project_file import SUFFIX, open_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
@@ -28,6 +29,7 @@ from mouse.live.shelf import LiveObject, Shelf
 from mouse.live.voice import LiveVoice, SoundEar
 from mouse.render.live import LookSettings
 from mouse.ui import theme
+from mouse.ui.front import FrontPicker
 from mouse.ui.live_guide import VIA, Guide, KeysDialog, SyncDialog
 from mouse.ui.stage import Card, Screen, Stage, draw_camera_sign
 from mouse.ui.widgets import Button, Choice, Choices, Note, Picker, SidePanel, Slider, Tick, Toolbar, checkerboard, draw_mat, text
@@ -139,6 +141,7 @@ class GoLive(Screen):
     _key = Signal(str)
 
     make_engine = staticmethod(Engine)
+    _is_model = False  # what is being opened
 
     def __init__(self, settings: Settings):
         super().__init__()
@@ -150,7 +153,7 @@ class GoLive(Screen):
         self._cutting: Task | None = None
         self._stopping: Task | None = None
         self._preparing: Task | None = None  # the Mouth Set, when there is no camera
-        self._loaded: tuple[str, np.ndarray, np.ndarray] | None = None
+        self._loaded: tuple | None = None  # its key, colours and mask, and the 3D object if it is one
         self._newest, self._dropping = 0.0, 0
         self._warned: list[str] = []
         self._allowed.connect(self._start_allowed)
@@ -187,12 +190,15 @@ class GoLive(Screen):
         self.note = Note()
         self.object_picker = Picker("Object", {})
         self.object_picker.activated.connect(lambda _: self._pick_object(self.object_picker.currentData()))
-        self.add_button = Button("Add a photo…", "photo", "outline", on_click=self.choose_photo.emit)
+        self.add_button = Button("Add a photo or 3D model…", "photo", "outline", on_click=self.choose_photo.emit)
         self.project_button = Button("From a project…", "folder", "outline", on_click=self.choose_project.emit)
         self.remove_button = Button("Remove this object", "bin", "outline", on_click=self.remove_object)
         side.add(self.note)
         side.add(text("Object", 18, 700), self.object_picker, self.add_button, self.project_button, self.remove_button, spacing=8)
 
+        self.front = FrontPicker()
+        self.front.turned.connect(self._use_front)
+        side.add(self.front)
         self.camera_picker, self.microphone_picker = Picker("Camera", {}), Picker("Microphone", {})
         self.camera_picker.activated.connect(lambda _: self._changed(restart=True))
         self.microphone_picker.activated.connect(lambda _: self._changed(restart=self.by_voice))
@@ -324,17 +330,18 @@ class GoLive(Screen):
                 log.exception("live object")
                 self.note.say(str(error))
             self.sliders["size"].set(round(chosen.size * 100))
+        self.front.show_photo(Photo(*self._loaded[1:]) if self._loaded else None)
         if self._loaded and self.engine is not None:
             self.engine.settings = self.live_settings()
             self.engine.use_object(*self._loaded[1:])
         if self.engine is None:
-            self.stage.pixels = np.ascontiguousarray(np.dstack(self._loaded[1:])) if self._loaded else None
+            self.stage.pixels = np.ascontiguousarray(np.dstack(self._loaded[1:3])) if self._loaded else None
             self.stage.update()
         self._remember()
         self._show_state()
 
     def use_file(self, path: Path) -> None:
-        """A photo, or a project whose cut-out is used."""
+        """A photo, a 3D model, or a project whose object is used."""
         if self._cutting is not None:
             return
 
@@ -343,19 +350,19 @@ class GoLive(Screen):
                 with tempfile.TemporaryDirectory() as folder:
                     document = open_project(path, Path(folder) / "project")
                     mask, edges = document.painted, document.content.edges
+                    if document.content.is_solid:
+                        return self.shelf.add_solid(path.stem, document.media_path(document.content.photo), document.content.front)
                     if mask is None or not mask.any():
-                        return path.stem, *cut_out(document.photo())
+                        return self.shelf.add(path.stem, *cut_out(document.photo()))
                     mask = adjust_edges(mask, edges.smooth, edges.feather, edges.grow)
-                    return path.stem, clean_edge_colours(document.photo().rgb, mask), mask
-            return path.stem, *cut_out(load_photo(path))
+                    return self.shelf.add(path.stem, clean_edge_colours(document.photo().rgb, mask), mask)
+            if path.suffix.lower() in MODEL_TYPES:
+                load_photo(path)  # a broken one should be reported now
+                return self.shelf.add_solid(path.stem, path, (0.0, 0.0))
+            return self.shelf.add(path.stem, *cut_out(load_photo(path)))
 
-        def done(result) -> None:
+        def done(made: LiveObject) -> None:
             self._cutting = None
-            try:
-                made = self.shelf.add(*result)
-            except Exception as error:
-                failed(str(error))
-                return
             self._list_objects(made.key)
 
         def failed(message: str) -> None:
@@ -363,6 +370,7 @@ class GoLive(Screen):
             self._show_state()
             self.note.say(message)
 
+        self._is_model = path.suffix.lower() in MODEL_TYPES
         self._cutting = Task(work)
         self._cutting.done.connect(done)
         self._cutting.failed.connect(failed)
@@ -374,6 +382,19 @@ class GoLive(Screen):
             self.shelf.remove(self.object)
             self._list_objects()
 
+    def _use_front(self, photo: Photo) -> None:
+        """Another side of the 3D object is its front now. The face goes to the middle of it."""
+        thing = self.object
+        thing.front, thing.middle = (photo.solid.turn, photo.solid.tilt), None
+        self.shelf.save()
+        self._loaded = (thing.key, photo.rgb, photo.alpha, photo.solid)
+        if self.engine is not None:
+            self.engine.settings = self.live_settings()
+            self.engine.use_object(*self._loaded[1:])
+        else:
+            self.stage.pixels = np.ascontiguousarray(np.dstack(self._loaded[1:3]))
+            self.stage.update()
+
     def _place_face(self, x: float, y: float) -> None:
         if self._loaded is None or self.engine is None:
             return
@@ -381,8 +402,11 @@ class GoLive(Screen):
         mask = self._loaded[2]
         half = np.array(mask.shape[::-1]) / max(mask.shape)
         frame = np.array([width, height]) / min(width, height)
-        spot = (np.array([x, y]) * 2 - 1) * frame / (0.72 * min(frame / half)) / half
-        self.object.middle = tuple(float(v) for v in np.clip(spot / 2 + 0.5, 0.05, 0.95))
+        units = (np.array([x, y]) * 2 - 1) * frame / (0.72 * min(frame / half))
+        if self._loaded[3] is not None:
+            self.object.middle = self._loaded[3].spot(self.engine.held, units[0], -units[1])
+        else:
+            self.object.middle = tuple(float(v) for v in np.clip(units / half / 2 + 0.5, 0.05, 0.95))
         self.engine.settings = self.live_settings()
         self.shelf.save()
 
@@ -477,7 +501,7 @@ class GoLive(Screen):
         if self._hotkeys is not None:
             self._hotkeys.off()
         self.stage.is_on, self.stage.camera = False, None
-        self.stage.pixels = np.ascontiguousarray(np.dstack(self._loaded[1:])) if self._loaded else None
+        self.stage.pixels = np.ascontiguousarray(np.dstack(self._loaded[1:3])) if self._loaded else None
         self.stage.update()
         if self.output is not None:
             self.output.pixels = None
@@ -566,9 +590,10 @@ class GoLive(Screen):
             self.numbers.setText("Getting your Mouth Set ready…" if self._preparing is not None else
                                  f"Mouse uses your {'microphone' if self.by_voice else 'camera'} only while it is live. Nothing is saved.")  # fmt: skip
         if busy:
-            self.stage.show_card(Card("Cutting out the object…", "This takes up to a minute, only the first time.", busy=True))
+            self.stage.show_card(Card("Opening the 3D model…", "A big one can take a few seconds.", busy=True) if self._is_model else
+                                 Card("Cutting out the object…", "This takes up to a minute, only the first time.", busy=True))
         elif self.object is None and self.stage.card is None:
-            self.stage.show_card(Card("Which object should talk?", "Choose a photo of it, or take the cut-out from a project.",
+            self.stage.show_card(Card("Which object should talk?", "Choose a photo or a 3D model of it, or take it from a project.",
                                       Button("Choose a photo…", "photo", "hero", on_click=self.choose_photo.emit)))  # fmt: skip
         elif self.object is not None:
             self.stage.show_card(None)

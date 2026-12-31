@@ -19,6 +19,7 @@ from mouse.film import mouth_set
 from mouse.film.film import Film
 from mouse.film.played import Played, play_video, play_voice
 from mouse.film.preview import Preview
+from mouse.render.solid import Solid
 from mouse.ui.excerpt_sound import output_format
 from mouse.ui.player import SoundBar, clock
 from mouse.ui.stage import Card, Screen, Stage
@@ -86,7 +87,7 @@ class RealFaceScreen(Screen):
     def __init__(self):
         super().__init__()
         self._document: Document | None = None
-        self._cutout: tuple | None = None  # its version, the colours and the mask
+        self._cutout: tuple | None = None  # its version, the colours, the mask, and the 3D object if it is one
         self._of: tuple | None = None  # which recording is being, or has been, looked through
         self._voice: Voice | None = None
         self._tasks: list[Task] = []
@@ -111,7 +112,8 @@ class RealFaceScreen(Screen):
         self.undo_button = Button(icon="undo", name="Undo", on_click=self.undo)
         self.redo_button = Button(icon="redo", name="Redo", on_click=self.redo)
         self.save_button = Button("Save", "save", on_click=self.save.emit)
-        toolbar = Toolbar(Button("Cut out", "back", on_click=self.back.emit), "line", self.undo_button, self.redo_button, "line", self.save_button, "space",
+        self.back_button = Button("Cut out", "back", on_click=self.back.emit)
+        toolbar = Toolbar(self.back_button, "line", self.undo_button, self.redo_button, "line", self.save_button, "space",
                           self.next_button)  # fmt: skip
         self.stage = FilmStage()
         self.stage.placing.connect(self._place)
@@ -162,6 +164,9 @@ class RealFaceScreen(Screen):
         self.part, self.problem, self.seconds = 0.0, "", 0.0
         self._history.clear()
         self.face = document.content.real if document else RealFace()
+        self.back_button.setText("Your voice" if document and document.content.is_solid else "Cut out")
+        self.back_button.setAccessibleName(self.back_button.text())
+        self.back_button.updateGeometry()
         self.stage.pixels = None
         self.stage.show_photo(None)
         self.stage.show_card(None)
@@ -169,9 +174,9 @@ class RealFaceScreen(Screen):
         self._show_values()
         self._show_state()
 
-    def show_object(self, version: tuple, colours: np.ndarray, mask: np.ndarray) -> None:
+    def show_object(self, version: tuple, colours: np.ndarray, mask: np.ndarray, solid: Solid | None = None) -> None:
         if self._cutout is None or self._cutout[0] != version:
-            self._cutout = version, colours, mask.copy()  # painting goes on in the same array later
+            self._cutout = version, colours, mask.copy(), solid  # painting goes on in the same array later
             self._make_film()
 
     def use_voice(self, media: Media, voice: Voice) -> None:
@@ -250,9 +255,9 @@ class RealFaceScreen(Screen):
     def _make_film(self) -> None:
         self.film = None
         if self._cutout is not None and self.played is not None:
-            _, colours, mask = self._cutout
+            _, colours, mask, solid = self._cutout
             make, mirror = self.played.make_actor, self.face.mirror
-            self.film = Film(colours, mask, self.face, self.played.head, lambda: make(mirror), (round(self._voice.seconds * 16000), 16000))
+            self.film = Film(colours, mask, self.face, self.played.head, lambda: make(mirror), (round(self._voice.seconds * 16000), 16000), solid)
             self._ask()
         self._show_state()
 
@@ -312,7 +317,7 @@ class RealFaceScreen(Screen):
 
     def _place(self, x: float, y: float) -> None:
         if self.film is not None:
-            self._slide("middle", self.film.spot(x, y))
+            self._slide("middle", self.film.spot(x, y, self.seconds))
 
     # Showing it
 

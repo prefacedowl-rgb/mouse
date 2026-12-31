@@ -7,6 +7,7 @@ step then runs for them. Version 3 added four-corner tilt, opacity, and parts
 from different face sets. Version 4 added corrected mouth shapes.
 Version 5 added the choices for the video. Version 6 added real faces and
 videos of the user, and took away ears: older projects open without them.
+Version 7 added 3D objects.
 """
 
 import json
@@ -23,7 +24,7 @@ import cv2
 import numpy as np
 
 from mouse.animation.moods import MOODS, MoodSpan
-from mouse.core.document import FILE_NAME, PHOTO_TYPES, VIDEO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
+from mouse.core.document import FILE_NAME, OBJECT_TYPES, PHOTO_TYPES, VIDEO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
 from mouse.core.errors import MouseError
 from mouse.core.placing import can_be_drawn
 from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Part, RealFace, object_box
@@ -31,7 +32,7 @@ from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS
 from mouse.lipsync.timeline import MouthFix
 
-VERSION = 6
+VERSION = 7
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
@@ -52,6 +53,7 @@ class _Wrong(ValueError):
 def content_to_json(content: Content) -> dict:
     return {
         "photo": asdict(content.photo) if content.photo else None,
+        "front": list(content.front),
         "voice": asdict(content.voice) if content.voice else None,
         "style": content.style,
         "real": asdict(content.real),
@@ -74,10 +76,15 @@ def content_from_json(data: dict) -> Content:
     seed = _get(data, "seed", int, 1)
     if seed < 0:
         raise _Wrong("seed")
+    front = _get(data, "front", list, [0, 0])
+    if len(front) != 2:
+        raise _Wrong("front")
+    style = _one_of(data, "style", ("real", "drawn"), "drawn")  # files from before version 6 don't say
     return Content(
-        photo=_media(data.get("photo"), "photo", PHOTO_TYPES),
+        photo=_media(data.get("photo"), "photo", OBJECT_TYPES if style == "real" else PHOTO_TYPES),
+        front=tuple(_number({"front": value}, "front", -180, 180, 0) for value in front),
         voice=_media(data.get("voice"), "voice", (*VOICE_TYPES, *VIDEO_TYPES)),
-        style=_one_of(data, "style", ("real", "drawn"), "drawn"),  # files from before version 6 don't say
+        style=style,
         real=_real(_get(data, "real", dict, {})),
         language=_text(_get(data, "language", str, "en"), 20),
         script=_text(_get(data, "script", str, ""), LONGEST_SCRIPT),

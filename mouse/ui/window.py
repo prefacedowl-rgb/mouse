@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenu, QMenuBar, QStacke
 from mouse.app.logs import log_folder
 from mouse.app.settings import Settings
 from mouse.app.tasks import Task, stop_all
-from mouse.core.document import PHOTO_TYPES, VIDEO_TYPES, VOICE_TYPES, Document
+from mouse.core.document import OBJECT_TYPES, PHOTO_TYPES, VIDEO_TYPES, VOICE_TYPES, Document
 from mouse.core.paths import data_folder
 from mouse.core.project_file import SUFFIX, make_thumbnail, open_project, save_project
 from mouse.cutout.edges import clean_edge_colours
@@ -84,7 +84,7 @@ class TitleBar(Bar):
         window.showNormal() if window.isMaximized() else window.showMaximized()
 
 
-def hide_system_title(window: QWidget) -> None:
+def hide_windows_title(window: QWidget) -> None:
     """QWidget always turns the title back on, so this has to be told to the window underneath it."""
     window.winId()  # makes it
     handle = window.windowHandle()
@@ -122,7 +122,7 @@ class Window(QWidget):
         self._connect()
         self._make_actions()
         if sys.platform == "win32":
-            hide_system_title(self)
+            hide_windows_title(self)
         self.ring = FocusRing(self)
         self._autosave = QTimer(self)
         self._autosave.setInterval(AUTOSAVE_SECONDS * 1000)
@@ -163,10 +163,11 @@ class Window(QWidget):
         photo.back.connect(self.close_project)
         photo.choose.connect(self.choose_photo)
         photo.chosen.connect(self.use_photo)
+        photo.turned.connect(self._use_front)
         photo.next.connect(lambda: self.show_screen(voice))
         voice.back.connect(lambda: self.show_screen(photo))
         voice.choose.connect(self.choose_voice)
-        voice.next.connect(lambda: self.show_screen(cutout))
+        voice.next.connect(lambda: self.show_screen(self.real if self.is_solid else cutout))
         cutout.back.connect(lambda: self.show_screen(voice))
         cutout.next.connect(lambda: self.show_screen(self.face_step))
         cutout.finished.connect(self._feed_face)
@@ -175,7 +176,7 @@ class Window(QWidget):
         voice.wants_mouth_set.connect(lambda: self.show_mouth_set(voice))
         self.mouths.back.connect(self._leave_mouth_set)
         self.mouths.ready.connect(self._use_mouth_set)
-        real.back.connect(lambda: self.show_screen(cutout))
+        real.back.connect(lambda: self.show_screen(voice if self.is_solid else cutout))
         real.next.connect(self._go_to_export)
         real.got_further.connect(self._feed_export)
         real.changed.connect(self._show_name)
@@ -285,6 +286,11 @@ class Window(QWidget):
         return self.document is not None and self.document.content.style == "real"
 
     @property
+    def is_solid(self) -> bool:
+        """A 3D object needs no cutting out."""
+        return self.document is not None and self.document.content.is_solid
+
+    @property
     def face_step(self) -> QWidget:
         return self.real if self.is_real else self.face
 
@@ -301,7 +307,10 @@ class Window(QWidget):
     def _feed_face(self) -> None:
         """Give the Face Editor the newest cut-out and voice, once it is on screen and they are ready."""
         result = self.cutout.result if self.document is not None else None
-        if self.is_real and result is not None:
+        if self.is_solid:
+            photo = self.document.photo()
+            self.real.show_object((self.document.content.photo.file, id(photo)), photo.rgb, photo.alpha, photo.solid)
+        elif self.is_real and result is not None:
             version, _, colours, mask = result
             self.real.show_object(version, colours, mask)
         if self.document is None or self.stack.currentWidget() is not self.face:
@@ -335,7 +344,7 @@ class Window(QWidget):
         self.moods.use_voice(media, voice)
 
     def _photo_for_live(self) -> None:
-        path = self._pick_file("Choose a photo", f"Photos ({_patterns(PHOTO_TYPES)})", "photos")
+        path = self._pick_file("Choose a photo or a 3D model", f"Photos and 3D models ({_patterns(OBJECT_TYPES)})", "photos")
         if path:
             self.live.use_file(path)
 
@@ -418,7 +427,7 @@ class Window(QWidget):
         self._lock.tryLock(0)
         self.photo.show_document(document)
         self.voice.show_document(document)
-        self.cutout.show_document(document)
+        self.cutout.show_document(None if self.is_solid else document)
         self.real.show_document(document)
         self.face.show_document(document)
         self.moods.show_document(document)
@@ -516,7 +525,7 @@ class Window(QWidget):
         self._use(document)
         content = document.content
         kept = document.painted is not None and document.painted.any()
-        self.show_screen(self.photo if not content.photo else self.voice if not content.voice else self.face_step if kept else self.cutout)
+        self.show_screen(self.photo if not content.photo else self.voice if not content.voice else self.face_step if kept or self.is_solid else self.cutout)
 
     def _open_failed(self, message: str) -> None:
         self._busy = None
@@ -652,7 +661,10 @@ class Window(QWidget):
         return Path(chosen)
 
     def choose_photo(self) -> None:
-        path = self._pick_file("Choose a photo", f"Photos ({_patterns(PHOTO_TYPES)})", "photos")
+        if self.is_real:
+            path = self._pick_file("Choose a photo or a 3D model", f"Photos and 3D models ({_patterns(OBJECT_TYPES)})", "photos")
+        else:
+            path = self._pick_file("Choose a photo", f"Photos ({_patterns(PHOTO_TYPES)})", "photos")
         if path:
             self.use_photo(path)
 
@@ -688,10 +700,17 @@ class Window(QWidget):
         self.document.use_photo(*result)
         self.photo.show_document(self.document)
         self.voice.stage.show_photo(self.document.photo().rgb)
-        self.cutout.show_document(self.document)
+        self.cutout.show_document(None if self.is_solid else self.document)
         self.real.show_document(self.document)
         self.face.show_document(self.document)
         self.moods.show_document(self.document)
+        self.export.show_document(self.document)
+        self._show_name()
+
+    def _use_front(self, photo) -> None:
+        self.document.use_front(photo)
+        self.voice.stage.show_photo(photo.rgb)
+        self.real.show_document(self.document)
         self.export.show_document(self.document)
         self._show_name()
 
@@ -736,6 +755,8 @@ def _patterns(types: tuple[str, ...]) -> str:
 
 def _thumbnail(document: Document) -> bytes:
     rgb, mask, edges = document.photo().rgb, document.painted, document.content.edges
+    if document.content.is_solid:
+        return make_thumbnail(rgb, document.photo().alpha)
     if mask is not None and mask.any():
         mask = adjust_edges(mask, edges.smooth, edges.feather, edges.grow)
         return make_thumbnail(clean_edge_colours(rgb, mask), mask)

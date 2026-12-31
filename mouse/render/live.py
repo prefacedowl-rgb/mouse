@@ -290,7 +290,8 @@ class LiveRenderer:
         for spot, (name, picture) in enumerate((("object", self._object), ("object_soft", self._soft), ("face", self._straight),
                                                 ("masks", self._masks))):  # fmt: skip
             picture.use(spot)
-            program[name].value = spot
+            if name in program:
+                program[name].value = spot
         program["turn"].write(rotation(hold).T.astype("f4").tobytes())
         frame = np.array([self.width, self.height]) / min(self.width, self.height)
         fit = zoom * min(frame / self.half)
@@ -302,7 +303,7 @@ class LiveRenderer:
         program["hold"].value = (hold.right, hold.up, hold.nearer, fit)
         program["half_size"].value = tuple(self.half)
         program["frame"].value = tuple(frame)
-        program["pivot"].value = (0.0, -0.25 * float(self.half[1]), 0.0)
+        program["pivot"].value = self._pivot()
         program["match_colour"].value = settings.match
         program["has_face"].value = self._has_face
         centre = settings.middle or self.centre[:2]
@@ -326,8 +327,15 @@ class LiveRenderer:
         program["use"].write(np.array(uses, "f4").tobytes())
         program["skin"].write(np.array([m.T for m in skins], "f4").tobytes())
         self.gl.disable(moderngl.BLEND)
-        self._surface.render(moderngl.TRIANGLES)
+        self._draw_surface()
         self.gl.copy_framebuffer(self._whole, self._many)
+
+    def _pivot(self) -> tuple[float, float, float]:
+        """What the object turns around."""
+        return 0.0, -0.25 * float(self.half[1]), 0.0
+
+    def _draw_surface(self) -> None:
+        self._surface.render(moderngl.TRIANGLES)
 
 
 def with_room(picture: np.ndarray, border: int, mask: np.ndarray) -> np.ndarray:

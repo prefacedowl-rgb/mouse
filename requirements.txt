@@ -8,7 +8,7 @@ opencv-python-headless==4.14.0.94
 skia-python==144.1
 # Needs macOS 14 or newer.
 PySide6==6.12.1
-onnxruntime==1.32.0
+onnxruntime==1.28.0  # not newer: from 1.29 on it sends usage reports to Microsoft
 # Draws on the graphics card.
 moderngl==5.13.0
 glcontext==3.3.0

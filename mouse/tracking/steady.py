@@ -11,6 +11,7 @@ from mouse.tracking.face import Face
 LIMIT = 23.0  # degrees: one photo has no sides, so it can't turn further and still look right
 HOLD, RETURN = 0.35, 0.8  # seconds to wait after losing the face, then to ease back to the centre
 LEAN_LIMIT = 28.0
+SOLID_LIMIT = 90.0  # a 3D object has sides, so it can follow the head all the way
 
 
 class OneEuro:
@@ -67,10 +68,10 @@ def placing(face: Face) -> np.ndarray:
     return np.array([*angles(face.turn), middle[0] / face.scale, -middle[1] / face.scale, math.log(face.scale)])
 
 
-def hold_of(moved: np.ndarray) -> Hold:
-    """From how far the head is from its neutral place to how the object is held, inside what one photo can show."""
+def hold_of(moved: np.ndarray, limit: float = LIMIT) -> Hold:
+    """From how far the head is from its neutral place to how the object is held, turning no further than `limit`."""
     side, nod, lean, right, up, nearer = moved
-    return Hold(soft_limit(side, LIMIT), soft_limit(nod, LIMIT * 0.8), soft_limit(lean, LEAN_LIMIT),
+    return Hold(soft_limit(side, limit), soft_limit(nod, limit * 0.8), soft_limit(lean, LEAN_LIMIT),
                 soft_limit(right / 22, 0.22), soft_limit(up / 22, 0.16), math.exp(soft_limit(nearer, 0.18)))  # fmt: skip
 
 
@@ -101,7 +102,7 @@ class HeadMovement:
             self._smooth = OneEuro(1.2, 0.05)
         self._last, self._seen = self._smooth(now - self._neutral, seconds), seconds
 
-    def at(self, seconds: float, strength: float = 1.0) -> Hold:
+    def at(self, seconds: float, strength: float = 1.0, limit: float = LIMIT) -> Hold:
         lost = seconds - self._seen - HOLD
         if lost > 0:
             share = min(1.0, lost / RETURN)
@@ -109,7 +110,7 @@ class HeadMovement:
         else:
             share = min(1.0, (seconds - self._found) / 0.4)
             self._shown = self._from + (self._last - self._from) * share * share * (3 - 2 * share)
-        return hold_of(self._shown * strength)
+        return hold_of(self._shown * strength, limit)
 
 
 def rotation(hold: Hold) -> np.ndarray:

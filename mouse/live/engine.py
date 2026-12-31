@@ -19,9 +19,10 @@ from mouse.live.outputs import obs_output
 from mouse.live.priority import full_speed
 from mouse.live.slot import Slot
 from mouse.live.voice import LiveVoice
-from mouse.render.live import LiveRenderer, LookSettings
+from mouse.render.live import LookSettings
+from mouse.render.solid import Solid, make_renderer
 from mouse.tracking.face import FaceTracker
-from mouse.tracking.steady import HOLD, HeadMovement, Hold
+from mouse.tracking.steady import HOLD, LIMIT, SOLID_LIMIT, HeadMovement, Hold
 
 log = logging.getLogger(__name__)
 
@@ -67,15 +68,16 @@ class Readings:
 class Engine:
     """Start it, change `settings` whenever you like, and look at `newest`, `camera_picture` and `readings`."""
 
-    def __init__(self, settings: LiveSettings, rgb: np.ndarray, mask: np.ndarray, open_camera: Callable | None = None, make_output=obs_output,
+    def __init__(self, settings: LiveSettings, rgb: np.ndarray, mask: np.ndarray, solid: Solid | None = None, open_camera: Callable | None = None, make_output=obs_output,
                  voice: LiveVoice | None = None):  # fmt: skip
         self.settings = settings
         self._open_camera, self._make_output, self._voice = open_camera, make_output, voice
         self._pictures, self._faces = Slot(), Slot()
-        self._object, self._object_changed = (rgb, mask), True
+        self._object, self._object_changed = (rgb, mask, solid), True
         self._head = HeadMovement()
         self._stop = threading.Event()
         self.hidden = self.frozen = False
+        self.held = Hold()  # how the object is held now
         self.newest: tuple[np.ndarray, float] | None = None  # RGBA with ordinary transparency, and when it was finished
         self.camera_picture: np.ndarray | None = None
         self.problem: str | None = None
@@ -121,8 +123,8 @@ class Engine:
             thread.join(5)
         self.newest = self.camera_picture = None
 
-    def use_object(self, rgb: np.ndarray, mask: np.ndarray) -> None:
-        self._object, self._object_changed = (rgb, mask), True
+    def use_object(self, rgb: np.ndarray, mask: np.ndarray, solid: Solid | None = None) -> None:
+        self._object, self._object_changed = (rgb, mask, solid), True
 
     def recentre(self) -> None:
         self._head.set_neutral()
@@ -190,7 +192,9 @@ class Engine:
                             output = None
                         if renderer is not None:
                             renderer.release()
-                        renderer = LiveRenderer(*self._object, *QUALITIES[self.settings.quality].picture)
+                        thing = self._object
+                        limit = LIMIT if thing[2] is None else SOLID_LIMIT
+                        renderer = make_renderer(*thing, *QUALITIES[self.settings.quality].picture)
                     if self.settings.to_obs and output is None:
                         output = self._make_output()
                     elif not self.settings.to_obs and output is not None:
@@ -214,7 +218,8 @@ class Engine:
                             opening = float(np.linalg.norm(face.straight[13] - face.straight[14]))
                     if not self.frozen:
                         renderer.fade_face(1 - (now - seen - HOLD) / 0.5)
-                        hold = self._head.at(now, look.strength) if self._voice is None else self._voice.hold(now, look)
+                        hold = self._head.at(now, look.strength, limit) if self._voice is None else self._voice.hold(now, look)
+                    self.held = hold
                     if self.hidden:
                         renderer.clear()
                     else:

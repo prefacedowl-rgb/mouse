@@ -11,7 +11,7 @@ from scipy.ndimage import gaussian_filter1d
 from mouse.core.errors import Cancelled, MouseError
 from mouse.film.video import VideoFrames, look_at
 from mouse.tracking.face import FaceTracker
-from mouse.tracking.steady import HOLD, RETURN, Hold, hold_of, placing
+from mouse.tracking.steady import HOLD, LIMIT, RETURN, Hold, hold_of, placing
 
 STEPS = 60  # a second
 LOOKS = 15  # pictures a second that are looked at: a head doesn't move faster
@@ -32,17 +32,17 @@ class HeadTrack:
         low = min(int(spot), len(values) - 2)
         return values[low] + (values[low + 1] - values[low]) * (spot - low)
 
-    def hold(self, seconds: float, strength: float = 1.0) -> Hold:
-        return hold_of(self._read(self.moved, seconds) * strength)
+    def hold(self, seconds: float, strength: float = 1.0, limit: float = LIMIT) -> Hold:
+        return hold_of(self._read(self.moved, seconds) * strength, limit)
 
     def presence(self, seconds: float) -> float:
         return float(self._read(self.shown, seconds))
 
-    def holds(self, strength: float) -> np.ndarray:
+    def holds(self, strength: float, limit: float = LIMIT) -> np.ndarray:
         """Ten a second, for finding out how much room the object needs."""
         some = self.moved[:: STEPS // 10] * strength
         some = np.vstack([some, self.moved.min(axis=0) * strength, self.moved.max(axis=0) * strength, np.zeros(6)])
-        return np.array([[h.side, h.nod, h.lean, h.right, h.up, h.nearer] for h in map(hold_of, some)])
+        return np.array([[h.side, h.nod, h.lean, h.right, h.up, h.nearer] for h in (hold_of(row, limit) for row in some)])
 
 
 def make_track(times: np.ndarray, places: np.ndarray, seconds: float) -> HeadTrack:
