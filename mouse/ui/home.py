@@ -127,6 +127,7 @@ class Recovery(QWidget):
 
 class Home(Stage):
     new = Signal()
+    live = Signal()
     open_file = Signal()
     open_recent = Signal(Path)
     find_missing = Signal(Path)
@@ -161,7 +162,9 @@ class Home(Stage):
         start.setSpacing(14)
         self.new_button = Button("New talking object", "plus", "hero", on_click=self.new.emit)
         self.open_button = Button("Open a project…", "folder", "outline", on_click=self.open_file.emit)
+        self.live_button = Button("Go Live", "camera", "outline", on_click=self.live.emit)
         start.addWidget(self.new_button)
+        start.addWidget(self.live_button)
         start.addWidget(self.open_button)
         start.addStretch()
         self._column.addLayout(start)

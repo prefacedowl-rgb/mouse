@@ -13,7 +13,7 @@ The newest decisions win. This version includes the update "real face, correct l
 - `core`, `audio`, `lipsync`, `animation`, `render` and `export` never import `ui`. Preview and export share one renderer.
 - Pass program arguments as lists, never through a shell. Check project files when opening them. Never show a raw traceback.
 - Hindi, Gujarati and Czech file names work. The window never freezes.
-- One step at a time: tests, README, git commit, then wait for the OK.
+- One step at a time: tests, README, git commit, then go on with the next (decided on 2026-12-31).
 - `reference/` is only for judging the look. Nothing from it goes into the app.
 
 ## The look
@@ -33,7 +33,8 @@ All give the renderer the same data: face patches, head position, expression val
 - **Video file:** a recording of the person talking, with its own sound. Recommended for exported videos. Uses the file's real timestamps.
 - **Audio only:** uses a Mouth Set recorded on this computer.
 
-Tracking: MediaPipe Face Landmarker, bundled, one face, with blendshapes and the head matrix. Patches are straightened with
+Tracking: Google's Face Landmarker model, bundled, one face, with the head's position. The model runs in ONNX Runtime: Google's own
+MediaPipe program sends usage reports to Google and can't be told not to, so it is not used. Patches are straightened with
 the face mesh. Head and patch positions use a One Euro filter; the picture inside the mouth is never smoothed or delayed.
 Landmarks are only used with the frame they came from. A lost face holds, eases to the centre, and returns smoothly.
 Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge softness, patch sizes, movement strength,
@@ -75,9 +76,9 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 | Step | What | State |
 |---|---|---|
 | 1 | Find and fix the lip sync bug | Done |
-| 2 | Real-face prototype window, beside a reference frame | Waits for `reference/look.mkv` |
-| 3 | OBS output, measured | |
-| 4 | Go Live screen, guide, sync test, hotkeys, quality modes | |
+| 2 | Real-face prototype window, beside a reference frame | Done, not yet compared: `reference/look.mkv` is missing |
+| 3 | OBS output, measured | Mac measured without OBS itself; Windows not yet run |
+| 4 | Go Live screen, guide, sync test, hotkeys, quality modes | Done |
 | 5 | Video file mode and export; ears removed everywhere | |
 | 6 | Mouth Set and audio-only mode | |
 | 7 | Mac version, with Syphon | |

@@ -1,6 +1,7 @@
 """Records the microphone into a WAV file, a little at a time."""
 
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -26,6 +27,7 @@ class Recorder(QObject):
         self._source: QAudioSource | None = None
         self._file: wave.Wave_write | None = None
         self.seconds = 0.0
+        self.device_id = b""  # empty: the computer's usual microphone
 
     @property
     def is_recording(self) -> bool:
@@ -52,7 +54,7 @@ class Recorder(QObject):
             self.failed.emit(REFUSED)
 
     def _open(self, target: Path) -> None:
-        device = QMediaDevices.defaultAudioInput()
+        device = next((d for d in QMediaDevices.audioInputs() if d.id().data() == self.device_id), QMediaDevices.defaultAudioInput())
         if device.isNull():
             self.failed.emit("No microphone was found. Plug one in, or choose a recording instead.")
             return
@@ -80,13 +82,7 @@ class Recorder(QObject):
         self._file.setframerate(sound.sampleRate())
 
     def receive(self, data: bytes) -> None:
-        if self._file is None or not data:
-            return
-        size = self._format.bytesPerFrame()
-        data = self._left + data
-        whole = len(data) // size * size
-        data, self._left = data[:whole], data[whole:]
-        mono = _to_mono(data, self._format)
+        mono = self._samples(data) if self._file is not None and data else ()
         if len(mono) == 0:
             return
         try:
@@ -96,6 +92,13 @@ class Recorder(QObject):
             return
         self.seconds += len(mono) / self._format.sampleRate()
         self.level.emit(float(min(1.0, np.abs(mono).max() * 1.4)))
+
+    def _samples(self, data: bytes) -> np.ndarray:
+        size = self._format.bytesPerFrame()
+        data = self._left + data
+        whole = len(data) // size * size
+        data, self._left = data[:whole], data[whole:]
+        return _to_mono(data, self._format)
 
     def stop(self) -> Path | None:
         """Finish and return the file, or None if nothing was recorded."""
@@ -124,6 +127,41 @@ class Recorder(QObject):
     def _give_up(self, message: str) -> None:
         self.discard()
         self.failed.emit(message)
+
+
+class Listener(Recorder):
+    """Hands over the sound at once and never saves it. `heard` gives samples from -1 to 1, their rate, and when they came."""
+
+    heard = Signal(object, int, float)
+
+    def begin(self, target, sound: QAudioFormat) -> None:
+        self._format, self.seconds, self._left, self._on = sound, 0.0, b"", True
+
+    _on = False
+
+    @property
+    def is_recording(self) -> bool:
+        return self._on
+
+    def listen(self) -> None:
+        self.start(None)
+
+    def receive(self, data: bytes) -> None:
+        now = time.monotonic()
+        mono = self._samples(data) if self._on and data else ()
+        if len(mono):
+            self.seconds += len(mono) / self._format.sampleRate()
+            self.level.emit(float(min(1.0, np.abs(mono).max() * 1.4)))
+            self.heard.emit(mono, self._format.sampleRate(), now)
+
+    def stop(self) -> None:
+        self._on = False
+        if self._source is not None:
+            source, self._source = self._source, None
+            source.stop()
+            source.deleteLater()
+
+    discard = stop
 
 
 def _to_mono(data: bytes, sound: QAudioFormat) -> np.ndarray:

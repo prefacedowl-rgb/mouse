@@ -29,6 +29,7 @@ from mouse.ui.add_voice import AddVoice
 from mouse.ui.cut_out import CutOut
 from mouse.ui.export import NOTE_FILE, ExportScreen
 from mouse.ui.face_editor import FaceScreen
+from mouse.ui.go_live import GoLive
 from mouse.ui.home import Home
 from mouse.ui.icons import draw_logo
 from mouse.ui.mac import hide_system_title
@@ -107,8 +108,8 @@ class Window(QWidget):
         self.title = TitleBar()
         self.stack = QStackedWidget()
         self.home, self.photo, self.voice, self.cutout, self.face = Home(), AddPhoto(), AddVoice(), CutOut(), FaceScreen()
-        self.moods, self.export = MoodsScreen(), ExportScreen(settings)
-        for screen in (self.home, self.photo, self.voice, self.cutout, self.face, self.moods, self.export):
+        self.moods, self.export, self.live = MoodsScreen(), ExportScreen(settings), GoLive(settings)
+        for screen in (self.home, self.live, self.photo, self.voice, self.cutout, self.face, self.moods, self.export):
             self.stack.addWidget(screen)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -142,6 +143,10 @@ class Window(QWidget):
         home, photo, voice, cutout, face = self.home, self.photo, self.voice, self.cutout, self.face
         moods, export = self.moods, self.export
         home.new.connect(self.new_project)
+        home.live.connect(lambda: self.show_screen(self.live))
+        self.live.back.connect(self._leave_live)
+        self.live.choose_photo.connect(self._photo_for_live)
+        self.live.choose_project.connect(self._project_for_live)
         home.dropped.connect(self._dropped_on_home)
         home.open_file.connect(self.choose_project)
         home.open_recent.connect(self.open_project)
@@ -297,6 +302,24 @@ class Window(QWidget):
             self.moods.show_face(*self.face.placed)
         media, voice = self.voice.current
         self.moods.use_voice(media, voice)
+
+    def _photo_for_live(self) -> None:
+        path = self._pick_file("Choose a photo", f"Photos ({_patterns(PHOTO_TYPES)})", "photos")
+        if path:
+            self.live.use_file(path)
+
+    def _project_for_live(self) -> None:
+        path = self._pick_file("Take the object from a project", f"Mouse projects (*{SUFFIX})", "projects")
+        if path:
+            self.live.use_file(path)
+
+    def _leave_live(self) -> bool:
+        """Never end a stream by accident."""
+        if self.live.is_live and self.ask("Stop the live picture?", "Your object will disappear from OBS and other apps.",
+                                          {"stop": "Stop", "cancel": "Stay live"}) != "stop":  # fmt: skip
+            return False
+        self.show_home()
+        return True
 
     def _go_to_export(self) -> None:
         moment = self.moods.timeline.playhead  # the export screen shows the same moment
@@ -630,6 +653,9 @@ class Window(QWidget):
         if self._busy:
             event.ignore()
             self._busy.done.connect(lambda: QTimer.singleShot(0, self.close))
+            return
+        if self.stack.currentWidget() is self.live and not self._leave_live():
+            event.ignore()
             return
         if self.document is not None:
             event.ignore()

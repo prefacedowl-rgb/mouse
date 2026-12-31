@@ -203,10 +203,11 @@ def test_pausing_and_cancelling(window, screen, tmp_path, monkeypatch, slow):
     until(lambda: screen.progress.bar._part > 0)
     screen.progress.pause_button.click()
     slow.set()
-    rest(300)
-    part = screen.progress.bar._part
-    rest(300)
-    assert screen.is_exporting and screen.progress.bar._part == part < 0.6 and screen.progress.detail.text() == "Paused"
+    part = -1
+    while part != screen.progress.bar._part:  # a few pictures were already on their way
+        part = screen.progress.bar._part
+        rest(400)
+    assert screen.is_exporting and part < 0.6 and screen.progress.detail.text() == "Paused"
     asked = answers(monkeypatch, "keep", "stop")
     screen.progress.cancel_button.click()
     assert screen.is_exporting

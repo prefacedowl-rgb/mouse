@@ -27,7 +27,7 @@ _STRAIGHTEN_V = """#version 330
 in vec2 place; in vec2 seen; out vec2 spot;
 void main() { spot = seen; gl_Position = vec4(place, 0, 1); }"""
 _STRAIGHTEN_F = """#version 330
-uniform sampler2D camera; uniform vec2 pixel; uniform float calm;
+uniform sampler2D camera; uniform vec2 pixel; uniform float calm; uniform float brightness;
 in vec2 spot; out vec4 colour;
 vec3 at(vec2 p) { return texture(camera, p).rgb; }
 void main() {
@@ -38,7 +38,7 @@ void main() {
         float w = calm * exp(-dot(d, d) * 350.0 - float(x * x + y * y) * 0.3);
         sum += near * w; total += w;
     }
-    colour = vec4(sum / total, 1);
+    colour = vec4(clamp(sum / total * brightness, 0.0, 1.0), 1);
 }"""
 _OBJECT_V = """#version 330
 in vec2 place; in float depth; in vec3 normal;
@@ -98,6 +98,18 @@ void main() {
     colour = vec4(mixed * base.a, base.a);
 }"""
 
+_LAST_V = """#version 330
+in vec2 place; void main() { gl_Position = vec4(place, 0, 1); }"""
+_LAST_F = """#version 330
+uniform sampler2D made; out vec4 colour;
+void main() {  // Ordinary transparency. Just outside the edge the colour goes on, so that scaling can't bring in black.
+    ivec2 last = textureSize(made, 0) - 1, here = ivec2(gl_FragCoord.x, last.y - int(gl_FragCoord.y));  // top row first
+    vec4 c = texelFetch(made, here, 0), sum = c;
+    if (c.a < 0.02)
+        for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) sum += texelFetch(made, clamp(here + ivec2(x, y), ivec2(0), last), 0);
+    colour = vec4(sum.a > 0.0 ? sum.rgb / sum.a : vec3(0), c.a);
+}"""
+
 
 @dataclass
 class LookSettings:
@@ -108,6 +120,7 @@ class LookSettings:
     mouth: float = 1.0
     nose: float = 0.8  # strength; 0 leaves it out
     calm: float = 0.6
+    brightness: float = 1.0  # of the camera picture
     strength: float = 1.0
     middle: tuple[float, float] | None = None  # of the face, as fractions of the object's box
 
@@ -151,7 +164,11 @@ class LiveRenderer:
         self._straight.build_mipmaps()
         self._camera: moderngl.Texture | None = None
         self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=4)])
-        self._whole = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4)])
+        self.finished = self.gl.texture((width, height), 4)  # premultiplied; row 0 is the bottom
+        self._whole = self.gl.framebuffer([self.finished])
+        self._last = self.gl.program(vertex_shader=_LAST_V, fragment_shader=_LAST_F)
+        self._all = self.gl.vertex_array(self._last, [(self.gl.buffer(np.array([-1, -1, 3, -1, -1, 3], "f4").tobytes()), "2f", "place")])
+        self._ordinary = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4)])
         self._skins = [OneEuro(0.8, 0.0) for _ in KINDS]
         self._places = [OneEuro(0.9, 0.25) for _ in KINDS]
         self._homes: list[np.ndarray] = [np.zeros(2)] * 4
@@ -194,6 +211,7 @@ class LiveRenderer:
         self._camera.use(0)
         self._flat["pixel"].value = (1 / width, 1 / height)
         self._flat["calm"].value = settings.calm
+        self._flat["brightness"].value = settings.brightness
         self.gl.disable(moderngl.BLEND)
         self._mesh.render(moderngl.TRIANGLES)
         self._straight.build_mipmaps()
@@ -205,13 +223,39 @@ class LiveRenderer:
             calm = self._places[i](middle, face.seconds)
             self._moves[i] = middle - calm  # takes the shaking out of where the patch is, not out of the picture in it
             self._homes[i] = calm
-            self._skin[i] = self._skins[i](_skin_around(face, small, i), face.seconds)
+            self._skin[i] = self._skins[i](_skin_around(face, small, i) * settings.brightness, face.seconds)
         self._has_face = 1.0
 
     def fade_face(self, amount: float) -> None:
         self._has_face = max(0.0, min(1.0, amount))
 
     def draw(self, hold: Hold, settings: LookSettings, zoom: float = 0.72) -> np.ndarray:
+        self.render(hold, settings, zoom)
+        return self.read()
+
+    def clear(self) -> None:
+        """Nothing at all, for a hidden object."""
+        self._whole.clear(0, 0, 0, 0)
+
+    def read(self) -> np.ndarray:
+        """Premultiplied RGBA."""
+        return self._read(self._whole)[::-1]
+
+    def read_straight(self) -> np.ndarray:
+        """RGBA with ordinary transparency, in one piece of memory."""
+        self._ordinary.use()
+        self.gl.disable(moderngl.BLEND)
+        self.finished.use(0)
+        self._all.render(moderngl.TRIANGLES)
+        return self._read(self._ordinary)
+
+    def _read(self, source: moderngl.Framebuffer) -> np.ndarray:
+        return np.frombuffer(source.read(components=4, alignment=1), np.uint8).reshape(self.height, self.width, 4)
+
+    def release(self) -> None:
+        self.gl.release()
+
+    def render(self, hold: Hold, settings: LookSettings, zoom: float = 0.72) -> None:
         program = self._draw_object
         self._many.use()
         self._many.clear(0, 0, 0, 0)
@@ -230,7 +274,7 @@ class LiveRenderer:
         program["has_face"].value = self._has_face
         centre = settings.middle or self.centre[:2]
         room = self.centre[2]  # radius of the largest circle in the object
-        one = room / 8.2 * settings.size  # object units for each centimetre of face
+        one = room / 8.8 * settings.size  # object units for each centimetre of face
         sizes = (settings.eyes, settings.eyes, 1.0, settings.mouth)
         matrices, uses, skins = [], [], []
         for i in range(4):
@@ -251,8 +295,6 @@ class LiveRenderer:
         self.gl.disable(moderngl.BLEND)
         self._surface.render(moderngl.TRIANGLES)
         self.gl.copy_framebuffer(self._whole, self._many)
-        pixels = np.frombuffer(self._whole.read(components=4, alignment=1), np.uint8).reshape(self.height, self.width, 4)
-        return pixels[::-1]
 
 
 FACE_MIDDLE = -0.9  # the height on the head that sits at the chosen middle: between eyes and mouth
@@ -308,10 +350,13 @@ def patch_masks(face: Face, softness: float) -> np.ndarray:
     fades = (0.5 + 1.1 * softness, 0.5 + 1.1 * softness, 0.4 + 0.9 * softness, 0.5 + 1.3 * softness)
     for i, fade in enumerate(fades):
         outline = (_outline(face, i) / REACH * 0.5 + 0.5) * _MASK
-        solid = np.full((_MASK, _MASK), 255, np.uint8)
-        cv2.fillPoly(solid, [np.round(outline * 16).astype(np.int32)], 0, cv2.LINE_AA, 4)
+        edge = int(fade / (2 * REACH) * _MASK) + 5  # nothing shows further out than this
+        left, low = np.clip(np.floor(outline.min(axis=0)).astype(int) - edge, 0, _MASK - 1)
+        right, high = np.clip(np.ceil(outline.max(axis=0)).astype(int) + edge, 1, _MASK)
+        solid = np.full((high - low, right - left), 255, np.uint8)
+        cv2.fillPoly(solid, [np.round((outline - (left, low)) * 16).astype(np.int32)], 0, cv2.LINE_AA, 4)
         away = cv2.distanceTransform(solid, cv2.DIST_L2, 5) * (2 * REACH / _MASK)
-        result[..., i] = cv2.GaussianBlur(np.clip(1 - away / fade, 0, 1) * 255, (5, 5), 0).astype(np.uint8)
+        result[low:high, left:right, i] = cv2.GaussianBlur(np.clip(1 - away / fade, 0, 1) * 255, (5, 5), 0).astype(np.uint8)
     return result
 
 

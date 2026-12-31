@@ -114,6 +114,7 @@ def _style(t: Theme) -> str:
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
     QScrollBar::handle:vertical {{ background: {t.track}; border-radius: 3px; min-height: 30px; margin: 2px; }}
     QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; height: 0; }}
+    QKeySequenceEdit QLineEdit {{ height: 34px; padding: 0 8px; border: 1px solid {t.track}; border-radius: 9px; background: {t.panel}; }}
     QComboBox {{ height: 40px; padding: 0 10px; border: 1px solid {t.track}; border-radius: 10px; background: {t.panel}; }}
     QComboBox[strong="true"] {{ height: 41px; border: 1.5px solid {t.ink}; font-size: 16px; font-weight: 700; }}
     QComboBox::drop-down {{ border: 0; width: 28px; }}
