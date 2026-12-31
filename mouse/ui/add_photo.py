@@ -59,6 +59,9 @@ class AddPhoto(Screen):
         self.save_button.setEnabled(photo is not None)
         self.change_button.setVisible(photo is not None)
         self.change_button.setEnabled(True)
+        self.change_button.setText("Choose another object" if photo is not None and photo.solid is not None else "Choose another photo")
+        self.change_button.setAccessibleName(self.change_button.text())
+        self.change_button.updateGeometry()
         if photo is None:
             self._heading.setText("Choose an object")
             self._about.setText("One thing that stands out from its background works best: a mug, a shoe, a cactus.")

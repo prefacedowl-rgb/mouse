@@ -33,6 +33,7 @@ def test_a_project_with_a_3d_object(window, mug, talking, tmp_path, monkeypatch)
     until(lambda: not window._busy)
     photo = window.photo
     assert photo.front.isVisible() and window.document.content.is_solid and not photo.note.isVisible()
+    assert photo.change_button.text() == "Choose another object"
     first = window.document.photo().rgb
     photo.front.turn.slider.setValue(-30)
     photo.front.tilt.slider.setValue(6)

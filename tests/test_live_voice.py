@@ -1,5 +1,6 @@
 """Live without a camera: the lips follow the microphone, with a drawn person's Mouth Set and made-up sounds."""
 
+import os
 import time
 from functools import partial
 
@@ -138,6 +139,8 @@ def test_the_screen(window, files, monkeypatch, application):  # noqa: F811
     live.start_button.click()
     until(lambda: live.is_live and live.stage.pixels is not None and live.engine.readings.fps > 0, 60)
     assert live.stage.sign == "Microphone is on" and live.stage.camera is None
+    if os.environ.get("MOUSE_SHOTS"):
+        window.grab().save(f"{os.environ['MOUSE_SHOTS']}/voice-live.png")
     live.listener.failed.emit("The microphone stopped.")
     assert not live.is_live and live.note.message == "The microphone stopped."
     timer.stop()
