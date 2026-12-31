@@ -9,7 +9,7 @@ from mouse.lipsync.timeline import MouthFix, MouthTimeline
 
 NEW_MOOD = 4.0  # seconds
 SHORTEST = 0.3  # as long as the change from one mood to the next
-SLIDERS = ("blinking", "brow_movement", "ear_wiggle", "bounce")
+SLIDERS = ("blinking", "brow_movement", "bounce")
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,6 @@ class Expressions:
     fixes: tuple[MouthFix, ...] = ()
     blinking: float = 0.5
     brow_movement: float = 0.5
-    ear_wiggle: float = 0.5
     bounce: float = 0.5
 
 

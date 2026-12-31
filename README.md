@@ -8,7 +8,7 @@ A desktop app for Windows and Mac that makes any object talk.
 |---|---|
 | Cut out the object (BiRefNet V2, a closer second look, full-size edges) | Done |
 | Transparent video from the command line, with lip sync (includes M1) | Done |
-| M2: blinks, glances, eyebrows, ears, moods | Done |
+| M2: blinks, glances, eyebrows, moods (drawn faces, for older projects) | Done |
 | M3: long recordings (splitting, one-hour tests) | Done |
 | M4: app window, Home, Add Photo, Add Voice, Cut Out screen, projects | Done |
 | M5: Face Editor, live preview, Test the voice | Done |
@@ -16,6 +16,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | M7: export screens | Done |
 | M8: opening animation, settings, accessibility, design check | Done |
 | M9: Windows app | Built on GitHub; being tested on a real PC |
+| Real face, video of yourself, Go Live for OBS | Done on the Mac; see `SPEC.md` for what still needs a real camera, OBS or Windows |
 
 ## Set up (Mac)
 
@@ -29,8 +30,25 @@ large for git; `THIRD_PARTY_LICENSES.md` lists where they came from.
 
     .venv/bin/python -m mouse
 
-Add a photo, add a voice, fix the cut-out, place the face, add moods, then export
-the video. "Save" keeps everything as a `.mouse` project.
+Add a photo, record or choose a video of yourself talking, fix the cut-out, place
+your face, then export the video. "Save" keeps everything as a `.mouse` project.
+
+- Your own eyes, nose and lips go onto the object, so the lips always fit the words.
+- Look at the camera and keep your whole face in the picture. Phone videos work, also
+  ones with uneven frame rates, turned sideways, or in HDR.
+- The camera and microphone start only when you press the button, with a sign on screen.
+- On "Your face", drag the picture to move the face. The sliders change its size, colour
+  and movement. "Lips earlier or later" is only for fine-tuning; 0 is right.
+
+Projects made before this version open with their drawn face, without ears. The Face
+Editor and the moods screen below are for those.
+
+## Go Live, for OBS
+
+On Home, press "Go Live", choose a camera and an object, then "Start". The setup guide on
+that screen shows how to add the picture to OBS (Syphon on a Mac, Spout2 on Windows, or a
+plain window on a green background). The sync test gives the delay to type into OBS.
+Live video is never saved.
 
 If the wrong thing was cut out, press "Pick the object" and draw a box around the
 right one. "Try again" looks again around what is kept. The brushes fix details.
@@ -102,17 +120,22 @@ a Windows PC with Python 3.11 instead:
 
 ## Make a talking object from the command line
 
-    .venv/bin/python -m mouse.cli --photo samples/box.jpg --audio samples/voice.wav --out out/talk.mov out/talk.webm out/talk.mp4
+    .venv/bin/python -m mouse.cli --photo samples/box.jpg --video me.mp4 --out out/talk.mov out/talk.webm out/talk.mp4
+
+`me.mp4` is a video of you talking.
 
 - `.mov` and `.webm` are transparent, `.mp4` has a flat green, blue or magenta
   background, and `.png` saves one picture (`--at 2.5` picks the time).
+
+With `--audio voice.wav` instead of `--video`, the object gets a drawn face, as in older projects. These options are for that:
+
 - For recordings not in English, add `--language hi` (or any other code).
 - Rhubarb finds the mouth shapes, then Mouse checks each vowel against the sound and corrects clear mistakes.
 - What Mouse is becoming, and the order of work, is in `SPEC.md`.
 - Place the face with `--face-at 0.5,0.46` and `--face-size 1.3`.
 - Add moods with `--moods 0:happy,4.5:sad`: each lasts until the next one.
   Moods: neutral, happy, sad, angry, surprised, calm, excited.
-- `--blink`, `--brows`, `--ears` and `--bounce` go from 0 (none) to 100.
+- `--blink`, `--brows` and `--bounce` go from 0 (none) to 100.
 - `--seed 2` gives different random blinks and glances.
 - See every option with `.venv/bin/python -m mouse.cli --help`.
 

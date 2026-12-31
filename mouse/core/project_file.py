@@ -5,7 +5,8 @@ cut-out: the mask that was found, and the same mask after painting.
 Version 2 added the cut-out. Files without one still open, and the cut-out
 step then runs for them. Version 3 added four-corner tilt, opacity, and parts
 from different face sets. Version 4 added corrected mouth shapes.
-Version 5 added the choices for the video.
+Version 5 added the choices for the video. Version 6 added real faces and
+videos of the user, and took away ears: older projects open without them.
 """
 
 import json
@@ -22,22 +23,24 @@ import cv2
 import numpy as np
 
 from mouse.animation.moods import MOODS, MoodSpan
-from mouse.core.document import FILE_NAME, PHOTO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
+from mouse.core.document import FILE_NAME, PHOTO_TYPES, VIDEO_TYPES, VOICE_TYPES, Content, Document, Edges, Media, decode_mask, encode_mask
 from mouse.core.errors import MouseError
 from mouse.core.placing import can_be_drawn
-from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Part, object_box
+from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Part, RealFace, object_box
 from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS
 from mouse.lipsync.timeline import MouthFix
 
-VERSION = 5
+VERSION = 6
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
-SLIDERS = ("blinking", "brow_movement", "ear_wiggle", "bounce")
+SLIDERS = ("blinking", "brow_movement", "bounce")
 SPARE_BYTES = 50_000_000
 MOST_PARTS = 1000
 ZOOMS, MOST_SHIFT = (0.1, 3.0), 0.5  # the middle of the object stays inside the frame
+MOST_LATER = 500  # milliseconds
+REAL_NUMBERS = ("size", "eyes", "mouth", "nose", "match", "softness", "brightness", "strength")
 MOST_MOODS, MOST_FIXES = 20_000, 500_000
 
 
@@ -49,6 +52,8 @@ def content_to_json(content: Content) -> dict:
     return {
         "photo": asdict(content.photo) if content.photo else None,
         "voice": asdict(content.voice) if content.voice else None,
+        "style": content.style,
+        "real": asdict(content.real),
         "language": content.language,
         "edges": asdict(content.edges),
         "face": {"set": content.face_set, "parts": None if content.parts is None else [asdict(part) for part in content.parts]},
@@ -69,7 +74,9 @@ def content_from_json(data: dict) -> Content:
         raise _Wrong("seed")
     return Content(
         photo=_media(data.get("photo"), "photo", PHOTO_TYPES),
-        voice=_media(data.get("voice"), "voice", VOICE_TYPES),
+        voice=_media(data.get("voice"), "voice", (*VOICE_TYPES, *VIDEO_TYPES)),
+        style=_one_of(data, "style", ("real", "drawn"), "drawn"),  # files from before version 6 don't say
+        real=_real(_get(data, "real", dict, {})),
         language=_text(_get(data, "language", str, "en"), 20),
         edges=Edges(_number(edges, "smooth", 0, 0.2, 0), _number(edges, "feather", 0, 0.2, 0), _number(edges, "grow", -0.2, 0.2, 0)),
         parts=_parts(face.get("parts"), data.get("version", VERSION)),
@@ -129,11 +136,11 @@ def _parts(data, version) -> tuple[Part, ...] | None:
         return None
     if not isinstance(data, list) or len(data) > MOST_PARTS:
         raise _Wrong("parts")
-    return tuple(_part(item) for item in data)
+    return tuple(_part(item) for item in data if not (isinstance(item, dict) and item.get("kind") == "ear"))
 
 
 def _part(data) -> Part:
-    if not isinstance(data, dict) or data.get("kind") not in {"eye", "ear", "brow", "lips"} or data.get("side") not in {"L", "R", ""}:
+    if not isinstance(data, dict) or data.get("kind") not in {"eye", "brow", "lips"} or data.get("side") not in {"L", "R", ""}:
         raise _Wrong("part")
     colour = data.get("colour")
     if colour is not None and not (isinstance(colour, str) and len(colour) == 7 and colour[0] == "#" and _is_hex(colour[1:])):
@@ -157,6 +164,20 @@ def _corners(data) -> tuple[tuple[float, float], ...]:
     if not isinstance(data, list) or len(data) not in {0, 4} or any(not isinstance(c, list) or len(c) != 2 for c in data):
         raise _Wrong("corners")
     return tuple(tuple(_number({"corner": value}, "corner", -10, 10, 0) for value in corner) for corner in data)
+
+
+def _real(data: dict) -> RealFace:
+    middle = data.get("middle")
+    if middle is not None:
+        if not isinstance(middle, list) or len(middle) != 2:
+            raise _Wrong("middle")
+        middle = tuple(_number({"middle": value}, "middle", 0, 1, 0.5) for value in middle)
+    later = _get(data, "later", int, 0)
+    if abs(later) > MOST_LATER:
+        raise _Wrong("later")
+    usual = RealFace()
+    sizes = {name: _number(data, name, 0, 3, getattr(usual, name)) for name in REAL_NUMBERS}
+    return RealFace(**sizes, has_nose=_get(data, "has_nose", bool, True), mirror=_get(data, "mirror", bool, False), middle=middle, later=later)
 
 
 def _is_hex(text: str) -> bool:

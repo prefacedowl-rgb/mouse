@@ -34,7 +34,7 @@ from mouse.ui.theme import INK, MUSTARD, font
 from mouse.ui.widgets import Button, Note, Picker, SidePanel, Slider, Toolbar, ZoomButtons, text
 
 PALETTE = {"#B9532F": "Terracotta", "#C8402F": "Brick red", "#2B2622": "Charcoal", "#2F6468": "Teal", "#2E7D5B": "Leaf green", "#F0A93B": "Mustard"}
-GROUPS = (("eye", "Eyes", 52, 40), ("ear", "Ears", 62, 50), ("lips", "Lips", 44, 32), ("brow", "Eyebrows", 36, 24))  # heights of box and art
+GROUPS = (("eye", "Eyes", 52, 40), ("lips", "Lips", 44, 32), ("brow", "Eyebrows", 36, 24))  # heights of box and art
 WHOLE_FACE, SOME_PARTS = "all", "some"
 FRAME_MS = 33
 UNDO_HINT, REDO_HINT = ("⌘Z", "⇧⌘Z") if sys.platform == "darwin" else ("Ctrl+Z", "Ctrl+Y")
@@ -172,10 +172,10 @@ class FaceScreen(Screen):
         adding = QVBoxLayout()
         adding.setSpacing(8)
         adding.addWidget(text("Add a part", weight=600))
-        row = _grid(4)
+        row = _grid(3)
         row.setContentsMargins(-4, 0, -4, 0)
         self.add_buttons = {}
-        for i, (kind, label) in enumerate({"eye": "Eye", "ear": "Ear", "lips": "Lips", "brow": "Eyebrow"}.items()):
+        for i, (kind, label) in enumerate({"eye": "Eye", "lips": "Lips", "brow": "Eyebrow"}.items()):
             tile = Tile(f"Add {label.lower()}", 44, lambda p, box, k=kind: draw_part(p, box, k, self._style_for(k)), QSize(34, 30))
             tile.clicked.connect(lambda _=False, k=kind: self._change(lambda: self.editor.add(k)))
             self.add_buttons[kind] = tile
@@ -586,7 +586,7 @@ class FaceScreen(Screen):
         moods = tuple(replace(m, start=max(0.0, m.start - begin), end=min(end, m.end) - begin) for m in content.moods if m.end > begin and m.start < end)
         picture, mouth = self._picture, test.mouth.corrected(content.mouth_fixes, round(begin * test.mouth.rate))
         return Project(np.empty((0, 0, 3), np.uint8), picture.mask, self.editor.parts, mouth, test.excerpt.loudness, test.pitch, moods,
-                       self.canvas.face_set, content.blinking, content.brow_movement, content.ear_wiggle, content.bounce, content.seed)  # fmt: skip
+                       self.canvas.face_set, content.blinking, content.brow_movement, content.bounce, content.seed)  # fmt: skip
 
     def _show_frame(self) -> None:
         seconds = self.sound.seconds

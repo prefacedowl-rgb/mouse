@@ -65,6 +65,7 @@ def window(application, tmp_path, monkeypatch):
     monkeypatch.setattr(moods.VoiceSound, "play", lambda *a: pytest.fail("tests must not make a sound"))
     monkeypatch.setattr(face_editor.ExcerptSound, "start", lambda *a: pytest.fail("tests must not make a sound"))
     monkeypatch.setattr(Window, "ask", lambda self, title, *rest: pytest.fail(f"unexpected question: {title}"))
+    monkeypatch.setattr(Window, "style", "drawn")  # the tests of a real face are in test_real_screen.py
     made = Window(Settings())
     made.show()
     made.activateWindow()

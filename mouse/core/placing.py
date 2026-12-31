@@ -13,7 +13,7 @@ import numpy as np
 from mouse.core.project import Part
 
 # Half the width and height of the box around each kind of part, from the design.
-HALF_SIZE = {"eye": (50, 56), "ear": (60, 68), "lips": (76, 46), "brow": (54, 18)}
+HALF_SIZE = {"eye": (50, 56), "lips": (76, 46), "brow": (54, 18)}
 CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))  # top left, top right, bottom right, bottom left
 _REACH = 1.25  # the art stays inside its box times this
 _NEAREST, _FLATTEST, _FARTHEST = 0.2, 0.03, 3.0  # limits that keep a tilted part whole

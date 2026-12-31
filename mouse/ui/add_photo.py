@@ -36,6 +36,9 @@ class AddPhoto(Screen):
         self.build(toolbar, self.stage, side)
 
     def show_document(self, document: Document) -> None:
+        self.next_button.setText("Next: your face and voice" if document.content.style == "real" else "Next: add a voice")
+        self.next_button.setAccessibleName(self.next_button.text())
+        self.next_button.updateGeometry()
         self.show_photo(document.photo() if document.content.photo else None, document.content.photo.name if document.content.photo else "")
 
     def show_photo(self, photo: Photo | None, name: str) -> None:

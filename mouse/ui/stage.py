@@ -102,6 +102,42 @@ def dropped_file(event) -> Path | None:
     return Path(urls[0].toLocalFile()) if len(urls) == 1 and urls[0].isLocalFile() else None
 
 
+def draw_camera_sign(painter: QPainter, box: QRectF, words: str = "Camera is on") -> None:
+    """Always there while the camera is on, also when its picture is hidden."""
+    painter.setFont(theme.font(14, 700))
+    place = QRectF(box.left() + 12, box.top() + 12, painter.fontMetrics().horizontalAdvance(words) + 44, 32)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(theme.INK))
+    painter.drawRoundedRect(place, 16, 16)
+    painter.setBrush(QColor(theme.WARNING))
+    painter.drawEllipse(QRectF(place.left() + 12, place.center().y() - 5, 10, 10))
+    painter.setPen(QColor(theme.CREAM))
+    painter.drawText(place.adjusted(30, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, words)
+
+
+class CameraStage(Stage):
+    """A stage that can also show what the camera sees."""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.camera: np.ndarray | None = None
+        self.sign = "Camera is on"
+        self.is_on = False
+
+    def paint_middle(self, painter: QPainter) -> None:
+        if not self.is_on:
+            super().paint_middle(painter)
+            return
+        height, width = self.camera.shape[:2] if self.camera is not None else (720, 1280)
+        box = self.fitted(width, height)
+        draw_mat(painter, box)
+        painter.fillRect(box, QColor(theme.INK))
+        if self.camera is not None:
+            pixels = np.ascontiguousarray(self.camera)
+            painter.drawImage(box, QImage(pixels.data, width, height, width * 3, QImage.Format.Format_RGB888))
+        draw_camera_sign(painter, box, self.sign)
+
+
 class Card(QWidget):
     """A paper card with a title, a line of help, and buttons."""
 

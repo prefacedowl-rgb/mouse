@@ -25,7 +25,7 @@ from mouse.live.shelf import LiveObject, Shelf
 from mouse.render.live import LookSettings
 from mouse.ui import theme
 from mouse.ui.live_guide import VIA, Guide, KeysDialog, SyncDialog
-from mouse.ui.stage import Card, Screen, Stage
+from mouse.ui.stage import Card, Screen, Stage, draw_camera_sign
 from mouse.ui.widgets import Button, Choice, Choices, Note, Picker, SidePanel, Slider, Tick, Toolbar, checkerboard, draw_mat, text
 
 log = logging.getLogger(__name__)
@@ -80,20 +80,7 @@ class LiveStage(Stage):
                 corner = QRectF(box.right() - 12 - 160, box.bottom() - 12 - 160 * height / width, 160, 160 * height / width)
                 painter.fillRect(corner.adjusted(-3, -3, 3, 3), QColor(theme.now().mat))
                 painter.drawImage(corner, as_image(self.camera))
-            self._sign(painter, box)
-
-    def _sign(self, painter: QPainter, box: QRectF) -> None:
-        """Always there while the camera is on, also when its picture is hidden."""
-        painter.setFont(theme.font(14, 700))
-        words = "Camera is on"
-        place = QRectF(box.left() + 12, box.top() + 12, painter.fontMetrics().horizontalAdvance(words) + 44, 32)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme.INK))
-        painter.drawRoundedRect(place, 16, 16)
-        painter.setBrush(QColor(theme.WARNING))
-        painter.drawEllipse(QRectF(place.left() + 12, place.center().y() - 5, 10, 10))
-        painter.setPen(QColor(theme.CREAM))
-        painter.drawText(place.adjusted(30, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, words)
+            draw_camera_sign(painter, box)
 
     def mousePressEvent(self, event) -> None:
         self.mouseMoveEvent(event)

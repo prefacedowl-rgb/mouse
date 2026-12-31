@@ -4,6 +4,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+from mouse.audio.convert import AAC
 from mouse.core.errors import MouseError
 from mouse.core.paths import program
 from mouse.core.process import start
@@ -28,7 +29,7 @@ FORMATS = {
                        ("-f", "mov")),
     "webm": VideoFormat("webm", "Transparent video (WebM)", ".webm", True, "yuva420p",
                         ("-c:a", "libopus", "-b:a", "160k"), ("-f", "webm")),
-    "mp4": VideoFormat("mp4", "Green screen (MP4)", ".mp4", False, "yuv420p", ("-c:a", "aac", "-b:a", "192k"),
+    "mp4": VideoFormat("mp4", "Green screen (MP4)", ".mp4", False, "yuv420p", AAC,
                        ("-movflags", "+faststart", "-f", "mp4")),
 }  # fmt: skip
 

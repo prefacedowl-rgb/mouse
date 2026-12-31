@@ -58,8 +58,8 @@ def check_space(expected: int, folder: Path) -> None:
 
 
 def frame_count(renderer: Renderer, fps: int = FPS) -> int:
-    mouth = renderer.project.mouth
-    return max(1, -(-mouth.length * fps // mouth.rate))  # rounded up, in whole numbers
+    length, rate = renderer.length
+    return max(1, -(-length * fps // rate))  # rounded up, in whole numbers
 
 
 def spread_edge_colours(premultiplied: np.ndarray, straight: np.ndarray) -> np.ndarray:

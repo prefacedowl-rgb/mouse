@@ -15,6 +15,8 @@ from mouse.core.process import ErrorReader, start, stop
 RATE = 16000
 # Start at time zero and fill gaps, so analysis and export share one clock.
 STEADY_CLOCK = "aresample=async=1:first_pts=0"
+# FFmpeg 9.1 has three methods. "nmr", its usual one, and "twoloop" never finish with some sounds; "fast" does with all that were tried.
+AAC = ("-c:a", "aac", "-aac_coder", "fast", "-b:a", "192k")
 
 
 def convert_for_analysis(source: Path, target: Path, cancel: threading.Event | None = None) -> int:

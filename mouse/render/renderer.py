@@ -12,7 +12,7 @@ import numpy as np
 import skia
 
 from mouse.animation.moods import mood_range
-from mouse.animation.motion import EAR_TURN, SQUASH, STILL, Look, Motion, Pose, extreme_brows, extreme_poses
+from mouse.animation.motion import SQUASH, STILL, Look, Motion, Pose, extreme_brows, extreme_poses
 from mouse.core.placing import corner_matrix, flat_matrix
 from mouse.core.project import SHAPE_RATIOS, Framing, Part, Project, object_box
 from mouse.lipsync.timeline import SHAPES
@@ -20,7 +20,6 @@ from mouse.render.face_set import Drawing, FaceSet, Layer, find_face_set
 
 SHADOW_COLOUR = "#2A1608"
 MARGIN = 0.02  # clear space around the object and its movement
-EAR_ROOT = 50  # ears turn around their base, this far below their middle
 CORNER_STEPS = 4  # mouth corners move in quarter units, so bent mouths can be reused
 _SMOOTH = skia.SamplingOptions(skia.FilterMode.kLinear)
 
@@ -48,10 +47,6 @@ def _brow_move(lift: float, angle: float) -> skia.Matrix:
     return skia.Matrix.Translate(0, -lift).preConcat(skia.Matrix.RotateDeg(angle))
 
 
-def _ear_move(turn: float) -> skia.Matrix:
-    return skia.Matrix.RotateDeg(turn, skia.Point(0, EAR_ROOT))
-
-
 def _lips_move(squash: float) -> skia.Matrix:
     return skia.Matrix.Scale(1 - 0.6 * squash, 1 + squash)
 
@@ -60,8 +55,6 @@ def _part_move(kind: str, look: Look) -> skia.Matrix:
     """How a part moves in its own space. Mirrored parts mirror their movement too."""
     if kind == "brow":
         return _brow_move(look.brow_lift, look.brow_angle)
-    if kind == "ear":
-        return _ear_move(look.ear_turn)
     if kind == "lips":
         return _lips_move(look.squash)
     return skia.Matrix()
@@ -72,11 +65,10 @@ class Movement:
     """The sliders that decide how far parts can go."""
 
     brows: float = 0
-    ears: float = 0
 
     @classmethod
     def of(cls, project: Project) -> "Movement":
-        return cls(project.brow_movement, project.ear_wiggle)
+        return cls(project.brow_movement)
 
 
 @lru_cache(maxsize=256)
@@ -85,9 +77,6 @@ def _moves(kind: str, movement: Movement) -> tuple[skia.Matrix, ...]:
         return tuple(_lips_move(squash) for squash in (-SQUASH, SQUASH))
     if kind == "brow":
         return tuple(_brow_move(*pair) for pair in extreme_brows(movement.brows))
-    if kind == "ear":
-        most = EAR_TURN * movement.ears
-        return tuple(_ear_move(turn) for turn in (-most, -most / 2, 0, most / 2, most))
     return (skia.Matrix(),)
 
 
@@ -258,6 +247,7 @@ class Renderer:
 
     def __init__(self, project: Project, quality: int = 1080, framing: Framing = Framing()):
         self.project = project
+        self.length = project.mouth.length, project.mouth.rate  # of the sound: samples, and samples a second
         self.area = movement_box(project)
         self.width, self.height = frame_size(self.area, framing.shape, quality)
         self._to_frame, self.scale = frame_matrix(self.area, self.width, self.height, framing)
@@ -265,6 +255,11 @@ class Renderer:
         picture = ObjectPicture(project.rgb, project.mask, [self.scale])
         self.scene = Scene(picture, project.parts, project.face_set, Movement.of(project))
         self._surface = skia.Surface.MakeRasterN32Premul(self.width, self.height)
+
+    last = None  # drawn faces are shown by the screen itself
+
+    def close(self) -> None:
+        """Nothing has to be let go."""
 
     def draw(self, seconds: float) -> skia.Surface:
         canvas = self._surface.getCanvas()

@@ -61,6 +61,19 @@ def angles(turn: np.ndarray) -> tuple[float, float, float]:
     return side, nod, lean
 
 
+def placing(face: Face) -> np.ndarray:
+    """How the head is held, as six numbers. It turns around the neck; the middle of the face says where it is."""
+    middle = face.to_picture(np.array([0.0, 0.0, 0.0]))
+    return np.array([*angles(face.turn), middle[0] / face.scale, -middle[1] / face.scale, math.log(face.scale)])
+
+
+def hold_of(moved: np.ndarray) -> Hold:
+    """From how far the head is from its neutral place to how the object is held, inside what one photo can show."""
+    side, nod, lean, right, up, nearer = moved
+    return Hold(soft_limit(side, LIMIT), soft_limit(nod, LIMIT * 0.8), soft_limit(lean, LEAN_LIMIT),
+                soft_limit(right / 22, 0.22), soft_limit(up / 22, 0.16), math.exp(soft_limit(nearer, 0.18)))  # fmt: skip
+
+
 class HeadMovement:
     """Follows the head. After the face is lost it waits, eases back, and later carries on without a jump."""
 
@@ -80,9 +93,7 @@ class HeadMovement:
     def update(self, face: Face | None, height: int, seconds: float) -> None:
         if face is None:
             return
-        # The head turns around the neck; the middle of the face says where it is.
-        middle = face.to_picture(np.array([0.0, 0.0, 0.0]))
-        now = np.array([*angles(face.turn), middle[0] / face.scale, -middle[1] / face.scale, math.log(face.scale)])
+        now = placing(face)
         if self._neutral is None:
             self._neutral = now
         if seconds - self._seen > HOLD:
@@ -98,9 +109,7 @@ class HeadMovement:
         else:
             share = min(1.0, (seconds - self._found) / 0.4)
             self._shown = self._from + (self._last - self._from) * share * share * (3 - 2 * share)
-        side, nod, lean, right, up, nearer = self._shown * strength
-        return Hold(soft_limit(side, LIMIT), soft_limit(nod, LIMIT * 0.8), soft_limit(lean, LEAN_LIMIT),
-                    soft_limit(right / 22, 0.22), soft_limit(up / 22, 0.16), math.exp(soft_limit(nearer, 0.18)))  # fmt: skip
+        return hold_of(self._shown * strength)
 
 
 def rotation(hold: Hold) -> np.ndarray:

@@ -131,6 +131,10 @@ class CameraReader:
             self.size = picture.shape[1], picture.shape[0]
             self._slot.put((picture, now))
 
+    def leave(self) -> None:
+        """Stop without waiting for the driver."""
+        self._stop.set()
+
     def stop(self) -> None:
         self._stop.set()
         if self._thread.ident is not None:

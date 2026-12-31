@@ -15,10 +15,10 @@ from mouse.render.face_set import find_face_set
 from mouse.render.renderer import ObjectPicture, Scene, draw_art, screen_canvas
 
 # What each picture shows, from the design: left, top, width, height in the art's own units.
-VIEW = {"eye": (-60, -66, 120, 132), "ear": (-74, -80, 148, 150), "lips": (-84, -62, 168, 124), "brow": (-62, -34, 124, 68)}
+VIEW = {"eye": (-60, -66, 120, 132), "lips": (-84, -62, 168, 124), "brow": (-62, -34, 124, 68)}
 _SET_VIEW = (-130, -128, 260, 226)
 _SET = (  # kind, x, y, turn, size, mirrored
-    ("ear", -84, -60, -20, 0.72, False), ("ear", 84, -60, 20, 0.72, True), ("brow", -44, -72, 0, 0.62, False), ("brow", 44, -72, 0, 0.62, True),
+    ("brow", -44, -72, 0, 0.62, False), ("brow", 44, -72, 0, 0.62, True),
     ("eye", -44, -14, 0, 0.8, False), ("eye", 44, -14, 0, 0.8, False), ("lips", 0, 60, 0, 0.86, False),
 )  # fmt: skip
 _SMILE = "C"  # the mouth shape the design uses in its small pictures

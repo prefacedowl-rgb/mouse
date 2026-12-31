@@ -2,7 +2,9 @@
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,8 @@ from mouse.export.exporter import SPARE_BYTES, DiskFull, Made, check_space, esti
 from mouse.export.formats import FORMATS, GRAPHICS_CARD
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.export.time_left import TimeLeft, in_words
+from mouse.film.film import Film
+from mouse.film.preview import Preview
 from mouse.render.renderer import Movement, ObjectPicture, Renderer, frame_size
 from mouse.ui import theme
 from mouse.ui.face_editor import FRAME_MS
@@ -113,7 +117,7 @@ class ExportBar(Bar):
 class Order:
     """Everything one export needs, so that nothing on the screen can change it meanwhile."""
 
-    project: Project
+    make: Callable[[int, Framing], object]  # the renderer, for a quality and a framing
     sound: Path
     kind: str
     quality: str
@@ -121,14 +125,15 @@ class Order:
     key_colour: str
     graphics_card: bool
 
-    def renderer(self) -> Renderer:
-        return Renderer(self.project, QUALITIES[self.quality], self.framing)
+    def renderer(self):
+        return self.make(QUALITIES[self.quality], self.framing)
 
 
 class ExportScreen(Screen):
     back = Signal()
     save = Signal()
     changed = Signal()
+    _drawn = Signal()
     retry = Signal()  # what went wrong with the sound should be tried again
 
     def __init__(self, settings: Settings):
@@ -142,6 +147,7 @@ class ExportScreen(Screen):
         self._looking_for: tuple | None = None
         self._works: dict[str, list[str]] | None = None  # the encoders that work, once that is known
         self._sound: Project | None = None  # once everything about the recording is known
+        self._film: Film | None = None  # instead of _object and _sound, for a real face
         self._playable: Path | None = None
         self._overview: Overview | None = None
         self._seconds = 0.0
@@ -169,6 +175,8 @@ class ExportScreen(Screen):
         self.export_button = Button("Export video…", "save", "primary", on_click=self.choose_file)
         toolbar = Toolbar(self.back_button, "line", self.save_button, "space", self.export_button)
         self.canvas = FrameCanvas()
+        self.preview = Preview(self._drawn.emit)
+        self._drawn.connect(self._show_picture)
         self.canvas.moving.connect(self._show_frame_size)
         self.canvas.settled.connect(self._store_framing)
         self.player = SoundBar("Play", "Pause")
@@ -248,7 +256,7 @@ class ExportScreen(Screen):
         self.stop_export(wait=True)
         self._stop_looking()
         self._document = document
-        self._object = self._object_key = self._sound = self._playable = self._suggested = None
+        self._object = self._object_key = self._sound = self._playable = self._suggested = self._film = None
         self._sizes.clear()
         self.canvas.clear()
         self.canvas.show_card(None)
@@ -257,6 +265,9 @@ class ExportScreen(Screen):
         self._overview = None
         self.player.wave.show_bars(())
         if document is not None:
+            self.back_button.setText("Your face" if document.content.style == "real" else "Moods")
+            self.back_button.setAccessibleName(self.back_button.text())
+            self.back_button.updateGeometry()
             self._show_choices()
         self._show_state()
 
@@ -273,7 +284,7 @@ class ExportScreen(Screen):
     def show_object(self, version: tuple, picture: ObjectPicture, colours: np.ndarray, mask: np.ndarray, rough: Project, face_set: str) -> None:
         """`rough` has the movement settings. The sound in it may still be incomplete."""
         content = self._document.content
-        key = (version, content.parts, face_set, rough.brow_movement, rough.ear_wiggle, rough.bounce)
+        key = (version, content.parts, face_set, rough.brow_movement, rough.bounce)
         if key == self._object_key or key == self._looking_for:
             return
         self._stop_looking()
@@ -305,6 +316,67 @@ class ExportScreen(Screen):
         self._looking.done.connect(done)
         self._looking.failed.connect(failed)
         self._looking.start()
+
+    def use_film(self, real) -> None:
+        """Take what the screen before this one knows so far. Following the face in a long video can still be going on."""
+        if self.is_exporting or real._voice is None:
+            return
+        self._seconds, self._playable = real._voice.seconds, real.playable
+        if real.overview is not None and real.overview is not self._overview:
+            self._overview = real.overview
+            self.player.wave.show_bars(real.overview.bars(0, self._seconds / 500, 500))
+        problem, film = real.problem, real.film
+        self.note.say(problem or ("" if film else f"{real.waiting_for} You can choose everything meanwhile."))
+        self.retry_button.setVisible(bool(problem))
+        if film is not None and film is not self._film and film is not self._looking_for:
+            self._stop_looking()
+            self._looking_for = film
+            if self._film is None:
+                self.canvas.show_card(Card("Getting the video ready…", "This only takes a moment.", busy=True))
+
+            def look(task: Task) -> str:
+                small = film.renderer(240)
+                try:
+                    return suggest_key_colour(small.straight(0))
+                finally:
+                    small.close()
+
+            def done(colour: str) -> None:
+                self._looking = self._looking_for = None
+                self._film, self._suggested, self._object_key = film, colour, (id(film), film.face)
+                self._sizes.clear()
+                self.canvas.show_card(None)
+                self.canvas.show_area(film.area)
+                self._show_choices()
+                self._show_state()
+                self._plan_measuring()
+                self._show_moment(self.canvas.seconds)
+
+            def failed(message: str) -> None:
+                self._looking = self._looking_for = None
+                self.canvas.show_card(Card("The object couldn’t be shown", message, Button("Back to your face", "back", on_click=self.back.emit)))
+
+            self._looking = Task(look)
+            self._looking.done.connect(done)
+            self._looking.failed.connect(failed)
+            self._looking.start()
+        self._show_moment(self.canvas.seconds)
+        self._show_state()
+
+    def _show_picture(self) -> None:
+        if not self.is_exporting and self._film is not None:
+            self.canvas.show_pixels(self.preview.pixels)
+        if self.preview.problem:
+            self.preview.close()
+            self.note.say(self.preview.problem)
+
+    def _ask_picture(self) -> None:
+        if self._film is not None and self.isVisible() and not self.is_exporting:
+            self.preview.ask(self._film, self.canvas.seconds, self._film.face, self.canvas.framing)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._ask_picture()
 
     def use_sound(self, moods) -> None:
         """Take what the moods screen knows so far. Mouth shapes for a long recording can still be on their way."""
@@ -369,6 +441,7 @@ class ExportScreen(Screen):
 
     def _resize(self, percent: int) -> None:
         self.canvas.resize_object(percent / 100)
+        self._ask_picture()
         self._show_cut()
 
     def _put_back(self) -> None:
@@ -400,6 +473,7 @@ class ExportScreen(Screen):
         self.graphics.setChecked(self._settings.graphics_card)  # it can also be changed in Settings
         self.canvas.background = KEY_COLOURS[self.key_colour] if kind == "mp4" else None
         self.canvas.set_framing(content.framing)
+        self._ask_picture()
         self.export_button.setText("Export picture…" if kind == "png" else "Export video…")
         self.export_button.setAccessibleName(self.export_button.text())
         self.export_button.updateGeometry()
@@ -407,6 +481,7 @@ class ExportScreen(Screen):
 
     def _show_frame_size(self) -> None:
         framing, fits = self.canvas.framing, self.canvas.framing.shape == "fit"
+        self._ask_picture()
         self._shape_note.setText("Fit follows the object and its movement closely." if fits else "Drag the object to place it, and a corner to resize it.")
         self._place_part.setVisible(not fits)
         self.size.set(round(framing.zoom * 100))
@@ -422,12 +497,15 @@ class ExportScreen(Screen):
     # The size of the file
 
     def _order(self) -> Order | None:
+        content = self._document.content if self._document else None
+        if self._film is not None:
+            return Order(self._film.renderer, self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour,
+                         self.graphics.isChecked())  # fmt: skip
         if self._object is None or self._sound is None:
             return None
         colours, mask, parts, face_set = self._object
-        content = self._document.content
         project = replace(self._sound, rgb=colours, mask=mask, parts=parts, face_set=face_set)
-        return Order(project, self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked())
+        return Order(partial(Renderer, project), self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked())
 
     def _size_key(self) -> tuple:
         content = self._document.content
@@ -462,7 +540,14 @@ class ExportScreen(Screen):
             self._measuring = None
             self._size_text.setText(message)
 
-        self._measuring = Task(lambda task: estimate_size(order.renderer(), order.kind, order.key_colour, order.graphics_card, task.cancel))
+        def work(task: Task) -> int:
+            renderer = order.renderer()
+            try:
+                return estimate_size(renderer, order.kind, order.key_colour, order.graphics_card, task.cancel)
+            finally:
+                renderer.close()
+
+        self._measuring = Task(work)
         self._measuring.done.connect(done)
         self._measuring.failed.connect(failed)
         self._measuring.start()
@@ -479,7 +564,7 @@ class ExportScreen(Screen):
             return
         size = self._sizes.get(self._size_key())
         if size is None:
-            self._size_text.setText("Working out the size…" if self._sound else "The size is shown once the mouth shapes are ready.")
+            self._size_text.setText("Working out the size…" if self._sound or self._film else "The size is shown once the face is ready.")
             return
         try:
             free = free_space(self._folder())
@@ -500,7 +585,7 @@ class ExportScreen(Screen):
 
     @property
     def is_ready(self) -> bool:
-        return not self.is_exporting and self._object is not None and self._sound is not None
+        return not self.is_exporting and (self._film is not None or self._object is not None and self._sound is not None)
 
     def choose_file(self) -> None:
         if not self.is_ready:
@@ -531,12 +616,19 @@ class ExportScreen(Screen):
         self.canvas.show_card(None)
         self._pause = pause = threading.Event()
         self._left = left = TimeLeft()
-        self._is_full, self._target = False, target
+        self._is_full, self._target, self._made_now = False, target, None
+        self.preview.close()
         self._came_from = self.canvas.seconds
         seconds, expected, note = self.canvas.seconds, self._sizes.get(self._size_key()), self._document.folder / NOTE_FILE
 
         def work(task: Task) -> Made:
             renderer = order.renderer()
+            try:
+                return make(task, renderer)
+            finally:
+                renderer.close()
+
+        def make(task: Task, renderer) -> Made:
             if order.kind == "png":
                 save_picture(renderer, seconds, target)
                 return Made(target, "")
@@ -548,6 +640,7 @@ class ExportScreen(Screen):
                 if now - told >= TELL_EVERY or done == total:
                     told = now
                     left.note(now, done, total)
+                    self._made_now = renderer.last
                     task.show_progress(done / total)
 
             try:
@@ -576,6 +669,8 @@ class ExportScreen(Screen):
             return
         self.progress.bar.show_part(part)
         self.canvas.seconds = part * self._seconds  # the picture shows how far it is
+        if self._film is not None and self._made_now is not None:
+            self.canvas.show_pixels(self._made_now)
         self.canvas.update()
         if self._pause.is_set():
             return
@@ -715,6 +810,7 @@ class ExportScreen(Screen):
     def _show_moment(self, seconds: float) -> None:
         self.canvas.seconds = seconds
         self.canvas.update()
+        self._ask_picture()
         self.player.wave.set_part(seconds / self._seconds if self._seconds else 0)
         name = self._document.content.voice.name if self._document and self._document.content.voice else ""
         self.player.say(name, f"{clock(seconds)} of {clock(self._seconds)}" if self._seconds else "")
@@ -748,6 +844,7 @@ class ExportScreen(Screen):
         self.pause()
         self.commit()
         self._stop_measuring()
+        self.preview.close()
 
 
 def _filled(rgb: tuple[int, int, int]):
@@ -758,5 +855,5 @@ def _same_sound(a: Project, b: Project) -> bool:
     """Whether two versions of the recording's movement would give the same video."""
     return (a.mouth is b.mouth or a.mouth == b.mouth) and all(
         getattr(a, name) is getattr(b, name) or getattr(a, name) == getattr(b, name)
-        for name in ("loudness", "pitch", "moods", "blinking", "brow_movement", "ear_wiggle", "bounce", "seed")
+        for name in ("loudness", "pitch", "moods", "blinking", "brow_movement", "bounce", "seed")
     )

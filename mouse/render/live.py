@@ -11,6 +11,7 @@ import cv2
 import moderngl
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from scipy.spatial.transform import Rotation
 
 from mouse.core.project import object_box
 from mouse.tracking.face import LEFT_EYE, LIPS, NOSE, RIGHT_EYE, Face, head_shape
@@ -24,11 +25,11 @@ _AWAY = 3.2  # how far the viewer is, in object sizes
 KINDS = ("right eye", "left eye", "nose", "mouth")
 
 _STRAIGHTEN_V = """#version 330
-in vec2 place; in vec2 seen; out vec2 spot;
-void main() { spot = seen; gl_Position = vec4(place, 0, 1); }"""
+in vec2 place; in vec2 seen; in float amount; out vec2 spot; out float share;
+void main() { spot = seen; share = amount; gl_Position = vec4(place, 0, 1); }"""
 _STRAIGHTEN_F = """#version 330
 uniform sampler2D camera; uniform vec2 pixel; uniform float calm; uniform float brightness;
-in vec2 spot; out vec4 colour;
+in vec2 spot; in float share; out vec4 colour;
 vec3 at(vec2 p) { return texture(camera, p).rgb; }
 void main() {
     vec3 middle = at(spot), sum = middle; float total = 1.0;
@@ -38,11 +39,11 @@ void main() {
         float w = calm * exp(-dot(d, d) * 350.0 - float(x * x + y * y) * 0.3);
         sum += near * w; total += w;
     }
-    colour = vec4(clamp(sum / total * brightness, 0.0, 1.0), 1);
+    colour = vec4(clamp(sum / total * brightness, 0.0, 1.0), share);
 }"""
 _OBJECT_V = """#version 330
 in vec2 place; in float depth; in vec3 normal;
-uniform mat3 turn; uniform vec4 hold; uniform vec2 half_size; uniform vec2 frame; uniform vec3 pivot;
+uniform mat3 turn; uniform vec4 hold; uniform vec2 half_size; uniform vec2 frame; uniform vec3 pivot; uniform vec2 shift;
 out vec2 spot; out float facing;
 void main() {
     spot = place;
@@ -51,7 +52,7 @@ void main() {
     float away = AWAY / (AWAY - p.z);
     vec2 q = (p.xy * away * hold.z + hold.xy) * hold.w;
     facing = (turn * normalize(normal)).z;
-    gl_Position = vec4(q / frame, 0, 1);
+    gl_Position = vec4(q / frame + shift, 0, 1);
 }""".replace("AWAY", f"{_AWAY:.2f}")
 _OBJECT_F = """#version 330
 uniform sampler2D object; uniform sampler2D object_soft; uniform sampler2D face; uniform sampler2D masks;
@@ -128,14 +129,11 @@ class LookSettings:
 class LiveRenderer:
     """One object. Use it from one thread. `draw` gives premultiplied RGBA with real transparency."""
 
-    def __init__(self, rgb: np.ndarray, mask: np.ndarray, width: int = 1280, height: int = 720):
+    def __init__(self, rgb: np.ndarray, mask: np.ndarray, width: int = 1280, height: int = 720, sharpest: int = 2048):
         self.gl = moderngl.create_standalone_context(require=330)
         self.width, self.height = width, height
-        left, top, right, bottom = object_box(mask)
-        pad = max(4, (right - left) // 60)
-        rgb = cv2.copyMakeBorder(rgb[top:bottom, left:right], pad, pad, pad, pad, cv2.BORDER_REPLICATE)
-        mask = cv2.copyMakeBorder(mask[top:bottom, left:right], pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
-        shrink = min(1.0, 2048 / max(mask.shape))
+        rgb, mask = with_room(rgb, cv2.BORDER_REPLICATE, mask), with_room(mask, cv2.BORDER_CONSTANT, mask)
+        shrink = min(1.0, sharpest / max(mask.shape))
         if shrink < 1:
             rgb, mask = (cv2.resize(x, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA) for x in (rgb, mask))
         self.mask = mask
@@ -151,8 +149,8 @@ class LiveRenderer:
         self.centre = _roomiest(mask)
         head = head_shape()
         self._flat = self.gl.program(vertex_shader=_STRAIGHTEN_V, fragment_shader=_STRAIGHTEN_F)
-        self._points = self.gl.buffer(reserve=len(head.points) * 16, dynamic=True)
-        self._mesh = self.gl.vertex_array(self._flat, [(self._points, "2f 2f", "place", "seen")],
+        self._points = self.gl.buffer(reserve=len(head.points) * 20, dynamic=True)
+        self._mesh = self.gl.vertex_array(self._flat, [(self._points, "2f 2f 1f", "place", "seen", "amount")],
                                           self.gl.buffer(head.triangles.astype("i4").tobytes()))  # fmt: skip
         self._straight = self.gl.texture((STRAIGHT, STRAIGHT), 4)
         self._straight.repeat_x = self._straight.repeat_y = False
@@ -163,6 +161,7 @@ class LiveRenderer:
         self._masks.write(bytes(_MASK * _MASK * 4))
         self._straight.build_mipmaps()
         self._camera: moderngl.Texture | None = None
+        self._kept: dict[int, tuple[np.ndarray, moderngl.Texture]] = {}  # pictures that come back again and again
         self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=4)])
         self.finished = self.gl.texture((width, height), 4)  # premultiplied; row 0 is the bottom
         self._whole = self.gl.framebuffer([self.finished])
@@ -183,11 +182,7 @@ class LiveRenderer:
 
     def _make_surface(self, mask: np.ndarray) -> None:
         """A soft pillow: highest in the middle and falling away towards the object's edge."""
-        small = cv2.resize(mask, (_GRID + 1, _GRID + 1), interpolation=cv2.INTER_AREA)
-        inside = distance_transform_edt(np.pad(small > 100, 1))[1:-1, 1:-1]
-        part = np.clip(inside / max(1.0, inside.max()), 0, 1)
-        depth = cv2.GaussianBlur(np.sqrt(1 - (1 - part) ** 2).astype(np.float32), (0, 0), _GRID / 16) * 0.42 * self.half.min()
-        self._depth = depth
+        depth = pillow(mask, self.half)
         down, across = np.gradient(depth, 2 * self.half[1] / _GRID, 2 * self.half[0] / _GRID)
         y, x = np.mgrid[: _GRID + 1, : _GRID + 1] / _GRID
         data = np.dstack([x, y, depth, -across, down, np.ones_like(x)]).astype("f4")
@@ -199,21 +194,26 @@ class LiveRenderer:
 
     def show_face(self, picture: np.ndarray, face: Face, settings: LookSettings) -> None:
         """Use this camera picture (RGB) with the points found in it."""
-        height, width = picture.shape[:2]
-        if self._camera is None or self._camera.size != (width, height):
-            self._camera = self.gl.texture((width, height), 3, alignment=1)
-            self._camera.repeat_x = self._camera.repeat_y = False
-        self._camera.write(np.ascontiguousarray(picture))
-        flat = face.straight[:468, :2]
-        self._points.write(np.hstack([flat / REACH, (face.points[:468] + 0.5) / (width, height)]).astype("f4").tobytes())
+        if face.layers:
+            camera = self._keep(picture)
+        else:
+            height, width = picture.shape[:2]
+            if self._camera is None or self._camera.size != (width, height):
+                self._camera = self.gl.texture((width, height), 3, alignment=1)
+                self._camera.repeat_x = self._camera.repeat_y = False
+            self._camera.write(np.ascontiguousarray(picture))
+            camera = self._camera
         self._straight_frame.use()
         self._straight_frame.clear(0, 0, 0, 0)
-        self._camera.use(0)
-        self._flat["pixel"].value = (1 / width, 1 / height)
         self._flat["calm"].value = settings.calm
         self._flat["brightness"].value = settings.brightness
         self.gl.disable(moderngl.BLEND)
-        self._mesh.render(moderngl.TRIANGLES)
+        self._bend(camera, face.points[:468], face.straight, np.ones(468))
+        self.gl.enable(moderngl.BLEND)
+        self.gl.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ONE, moderngl.ONE
+        for layer in face.layers:
+            self._bend(self._keep(layer.picture), layer.points[:468], face.straight, layer.amount)
+        self.gl.disable(moderngl.BLEND)
         self._straight.build_mipmaps()
         self._masks.write(patch_masks(face, settings.softness).tobytes())
         small = cv2.resize(picture, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
@@ -225,6 +225,20 @@ class LiveRenderer:
             self._homes[i] = calm
             self._skin[i] = self._skins[i](_skin_around(face, small, i) * settings.brightness, face.seconds)
         self._has_face = 1.0
+
+    def _keep(self, picture: np.ndarray) -> moderngl.Texture:
+        if id(picture) not in self._kept:
+            if len(self._kept) >= 100:
+                self._kept.pop(next(iter(self._kept)))[1].release()
+            self._kept[id(picture)] = picture, self._picture(picture, 3)  # holding the picture keeps its id its own
+        return self._kept[id(picture)][1]
+
+    def _bend(self, picture: moderngl.Texture, seen: np.ndarray, straight: np.ndarray, amount: np.ndarray) -> None:
+        """Draw this picture of a face so that its points land on the straight face."""
+        self._points.write(np.column_stack([straight[:468, :2] / REACH, (seen + 0.5) / picture.size, amount]).astype("f4").tobytes())
+        picture.use(0)
+        self._flat["pixel"].value = (1 / picture.width, 1 / picture.height)
+        self._mesh.render(moderngl.TRIANGLES)
 
     def fade_face(self, amount: float) -> None:
         self._has_face = max(0.0, min(1.0, amount))
@@ -249,13 +263,27 @@ class LiveRenderer:
         self._all.render(moderngl.TRIANGLES)
         return self._read(self._ordinary)
 
+    def read_on(self, rgb: tuple[int, int, int]) -> np.ndarray:
+        """The picture on a flat background, as solid RGBA."""
+        self._ordinary.use()
+        self._ordinary.clear(*(value / 255 for value in rgb), 1)
+        self.gl.enable(moderngl.BLEND)
+        self.gl.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA
+        self.finished.use(0)
+        self._all.render(moderngl.TRIANGLES)
+        self.gl.disable(moderngl.BLEND)
+        return self._read(self._ordinary)
+
     def _read(self, source: moderngl.Framebuffer) -> np.ndarray:
-        return np.frombuffer(source.read(components=4, alignment=1), np.uint8).reshape(self.height, self.width, 4)
+        pixels = np.empty((self.height, self.width, 4), np.uint8)
+        source.read_into(pixels, components=4, alignment=1)
+        return pixels
 
     def release(self) -> None:
         self.gl.release()
 
-    def render(self, hold: Hold, settings: LookSettings, zoom: float = 0.72) -> None:
+    def render(self, hold: Hold, settings: LookSettings, zoom: float = 0.72, view: tuple[float, float, float] | None = None) -> None:
+        """`view` places the object exactly: pixels for each object unit, then where its middle is in the picture."""
         program = self._draw_object
         self._many.use()
         self._many.clear(0, 0, 0, 0)
@@ -266,6 +294,11 @@ class LiveRenderer:
         program["turn"].write(rotation(hold).T.astype("f4").tobytes())
         frame = np.array([self.width, self.height]) / min(self.width, self.height)
         fit = zoom * min(frame / self.half)
+        shift = (0.0, 0.0)
+        if view is not None:
+            fit = view[0] * 2 / min(self.width, self.height)
+            shift = view[1] / self.width * 2 - 1, 1 - view[2] / self.height * 2
+        program["shift"].value = shift
         program["hold"].value = (hold.right, hold.up, hold.nearer, fit)
         program["half_size"].value = tuple(self.half)
         program["frame"].value = tuple(frame)
@@ -295,6 +328,59 @@ class LiveRenderer:
         self.gl.disable(moderngl.BLEND)
         self._surface.render(moderngl.TRIANGLES)
         self.gl.copy_framebuffer(self._whole, self._many)
+
+
+def with_room(picture: np.ndarray, border: int, mask: np.ndarray) -> np.ndarray:
+    """Only the object, with a little empty space around it."""
+    left, top, right, bottom = object_box(mask)
+    pad = max(4, (right - left) // 60)
+    return cv2.copyMakeBorder(picture[top:bottom, left:right], pad, pad, pad, pad, border, value=0)
+
+
+def onto(mask: np.ndarray, spot: np.ndarray) -> tuple[float, float]:
+    """The nearest place to `spot` (fractions) that is on the object, and not right at its edge."""
+    scale = 200 / max(mask.shape)
+    small = cv2.resize(mask, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) > 200
+    room = distance_transform_edt(np.pad(small, 1))[1:-1, 1:-1]
+    good = np.argwhere(room > min(12, room.max() * 0.5))[:, ::-1] + 0.5
+    size = np.array(small.shape[::-1])
+    x, y = good[((good - spot * size) ** 2).sum(axis=1).argmin()] / size
+    if np.abs((x, y) - spot).max() * max(size) < 1:
+        x, y = spot
+    return float(x), float(y)
+
+
+def pillow(mask: np.ndarray, half: np.ndarray) -> np.ndarray:
+    """How far each place of the object comes forward."""
+    small = cv2.resize(mask, (_GRID + 1, _GRID + 1), interpolation=cv2.INTER_AREA)
+    inside = distance_transform_edt(np.pad(small > 100, 1))[1:-1, 1:-1]
+    part = np.clip(inside / max(1.0, inside.max()), 0, 1)
+    return cv2.GaussianBlur(np.sqrt(1 - (1 - part) ** 2).astype(np.float32), (0, 0), _GRID / 16) * 0.42 * half.min()
+
+
+def reach(mask: np.ndarray, holds: np.ndarray) -> tuple[float, float, float, float]:
+    """Everywhere the object goes while it is held like this, in object units: left, top, right, bottom, with down as plus.
+
+    `holds` has one row for each moment: side, nod, lean in degrees, then right, up and nearer.
+    """
+    mask = with_room(mask, cv2.BORDER_CONSTANT, mask)
+    high, wide = mask.shape
+    half = np.array([wide, high]) / max(wide, high)
+    hull = cv2.convexHull(cv2.findNonZero((mask > 0).astype(np.uint8)))[:, 0].astype(float) + 0.5
+    if len(hull) > 80:
+        hull = hull[np.linspace(0, len(hull) - 1, 80).round().astype(int)]
+    part = hull / (wide, high)
+    depth = pillow(mask, half)[tuple((part[:, ::-1] * _GRID).round().astype(int).T)]
+    pivot = np.array([0, -0.25 * half[1], 0])
+    points = np.column_stack([(part[:, 0] * 2 - 1) * half[0], (1 - part[:, 1] * 2) * half[1], depth]) - pivot
+    holds = np.unique(np.round(holds / (0.5, 0.5, 0.5, 0.005, 0.005, 0.005)), axis=0) * (0.5, 0.5, 0.5, 0.005, 0.005, 0.005)
+    low, top = np.full(2, np.inf), np.full(2, -np.inf)
+    for some in np.array_split(holds, len(holds) // 5000 + 1):
+        turns = Rotation.from_euler("xyz", some[:, [1, 0, 2]], degrees=True).as_matrix()
+        held = np.einsum("nij,pj->npi", turns, points) + pivot
+        seen = held[..., :2] * (_AWAY / (_AWAY - held[..., 2:])) * some[:, None, 5:] + some[:, None, 3:5]
+        low, top = np.minimum(low, seen.min(axis=(0, 1))), np.maximum(top, seen.max(axis=(0, 1)))
+    return float(low[0]), float(-top[1]), float(top[0]), float(-low[1])
 
 
 FACE_MIDDLE = -0.9  # the height on the head that sits at the chosen middle: between eyes and mouth

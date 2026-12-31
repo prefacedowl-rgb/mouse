@@ -1,6 +1,8 @@
 """Make a talking object from the command line.
 
-    python -m mouse.cli --photo box.jpg --audio voice.wav --out talk.mov talk.webm talk.mp4
+    python -m mouse.cli --photo box.jpg --video me.mp4 --out talk.mov talk.webm talk.mp4
+
+The video shows you talking: your own eyes, nose and lips go onto the object.
 
 The ending chooses the format: .mov and .webm are transparent, .mp4 is a green
 screen, and .png saves one picture (see --at).
@@ -11,14 +13,16 @@ import sys
 import tempfile
 import time
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 
-from mouse.audio.convert import convert_for_analysis
 from mouse.animation.moods import MOODS, MoodSpan
+from mouse.audio.convert import convert_for_analysis
 from mouse.audio.loudness import measure_loudness
 from mouse.audio.pitch import measure_pitch
+from mouse.audio.voice import read_voice
 from mouse.core.document import Content
 from mouse.core.errors import Cancelled, MouseError
 from mouse.core.photo import load_photo
@@ -30,12 +34,15 @@ from mouse.cutout.service import cut_out
 from mouse.export.exporter import DiskFull, check_space, estimate_size, export_video, frame_count, free_space, save_picture, show_size
 from mouse.export.formats import FORMATS
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
+from mouse.film.film import Film
+from mouse.film.played import play_video
+from mouse.film.video import check_video
 from mouse.lipsync.rhubarb import find_mouth_shapes
 from mouse.render.face_set import face_set_names
 from mouse.render.renderer import Renderer
 
-SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "ears": "ear wiggle", "bounce": "head bounce"}
-SLIDER_FIELDS = {"blink": "blinking", "brows": "brow_movement", "ears": "ear_wiggle", "bounce": "bounce"}
+SLIDERS = {"blink": "blinking", "brows": "eyebrow movement", "bounce": "head bounce"}
+SLIDER_FIELDS = {"blink": "blinking", "brows": "brow_movement", "bounce": "bounce"}
 
 
 def _pair(text: str) -> tuple[float, float]:
@@ -61,7 +68,8 @@ def _arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mouse", description="Make any object talk.")
     parser.add_argument("--project", type=Path, help="a .mouse file saved by the app, instead of --photo and --audio")
     parser.add_argument("--photo", type=Path)
-    parser.add_argument("--audio", type=Path)
+    parser.add_argument("--video", type=Path, help="a video of you talking: your own eyes, nose and lips go onto the object")
+    parser.add_argument("--audio", type=Path, help="with a drawn face, like in older projects")
     parser.add_argument("--out", type=Path, required=True, nargs="+", help="files ending in .mov, .webm, .mp4 or .png")
     parser.add_argument("--language", default="en", help="en for English; anything else works by sound alone")
     parser.add_argument("--face", choices=face_set_names())
@@ -95,7 +103,7 @@ def run(options: argparse.Namespace) -> None:
             raise MouseError(f"“{target.name}” must end in .mov, .webm, .mp4 or .png.")
     sliders = {name: getattr(options, name) for name in SLIDERS}
     if any(value is not None and not 0 <= value <= 100 for value in sliders.values()) or options.face_size <= 0 or options.zoom <= 0:
-        raise MouseError("Blink, brows, ears and bounce must be 0 to 100, and sizes must be more than 0.")
+        raise MouseError("Blink, brows and bounce must be 0 to 100, and sizes must be more than 0.")
     if options.seed is not None and options.seed < 0:
         raise MouseError("The seed must be 0 or more.")
     if options.project:
@@ -105,22 +113,49 @@ def run(options: argparse.Namespace) -> None:
                 raise MouseError("This project needs a photo and a voice first. Add them in the app.")
             options.audio = document.media_path(document.content.voice)
             options.language = document.content.language
+            make = _make
+            if document.content.style == "real":
+                if not document.content.has_video:
+                    raise MouseError("This project uses a voice recording with your Mouth Set. Export it in the app.")
+                make = partial(_make_real, video=options.audio)
             if document.painted is None:
-                _make(options, *cut_out(document.photo()), document.content)
+                make(options, *cut_out(document.photo()), document.content)
             elif not document.painted.any():
                 raise MouseError("Nothing is kept in this project’s cut-out. Fix it in the app first.")
             else:
                 edges = document.content.edges
                 mask = adjust_edges(document.painted, edges.smooth, edges.feather, edges.grow)
-                _make(options, clean_edge_colours(document.photo().rgb, mask), mask, document.content)
+                make(options, clean_edge_colours(document.photo().rgb, mask), mask, document.content)
         return
-    if not options.photo or not options.audio:
-        raise MouseError("Give a --photo and an --audio file, or a --project saved by the app.")
+    if not options.photo or not (options.video or options.audio):
+        raise MouseError("Give a --photo with a --video of you talking, or a --project saved by the app.")
     photo = load_photo(options.photo)
     if photo.is_small:
         print("Note: this photo is small, so the video may look soft.")
     print("Cutting out the object…", flush=True)
-    _make(options, *cut_out(photo))
+    rgb, mask = cut_out(photo)
+    if options.video:
+        _make_real(options, rgb, mask, Content(), options.video)
+    else:
+        _make(options, rgb, mask)
+
+
+def _make_real(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content, video: Path) -> None:
+    check_video(video)
+    with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
+        seconds = read_voice(video, Path(folder) / "voice.wav").seconds
+    played = play_video(video, seconds, lambda part: _show("Following your face", part))
+    _show("Following your face", 1)
+    if played.note:
+        print(f"Note: {played.note}")
+    options.audio, face = video, content.real
+    film = Film(rgb, mask, face, played.head, lambda: played.make_actor(face.mirror), (round(seconds * 16000), 16000))
+    renderer = film.renderer(QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
+    try:
+        for target in options.out:
+            _save(options, renderer, target)
+    finally:
+        renderer.close()
 
 
 def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, content: Content = Content()) -> None:
@@ -150,13 +185,13 @@ def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, conten
         parts = tuple(replace(part, style=None, colour=None) for part in parts)
     moods = _moods(options.moods, mouth.length / mouth.rate) if options.moods else content.moods
     project = Project(rgb, mask, parts, mouth, loudness, pitch, moods, chosen(options.face, content.face_set), sliders["blink"],
-                      sliders["brows"], sliders["ears"], sliders["bounce"], chosen(options.seed, content.seed))  # fmt: skip
+                      sliders["brows"], sliders["bounce"], chosen(options.seed, content.seed))  # fmt: skip
     renderer = Renderer(project, QUALITIES[options.quality], Framing(options.shape, options.zoom, *options.move))
     for target in options.out:
         _save(options, renderer, target)
 
 
-def _save(options: argparse.Namespace, renderer: Renderer, target: Path) -> None:
+def _save(options: argparse.Namespace, renderer, target: Path) -> None:
     if target.suffix.lower() == ".png":
         save_picture(renderer, options.at, target)
         print(f"Saved {target}")

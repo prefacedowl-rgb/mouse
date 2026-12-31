@@ -120,7 +120,7 @@ class FaceSet:
     name: str
     folder: str  # the name of its folder, which is how projects refer to it
     tints: dict[str, str]
-    drawings: dict[str, Drawing]  # eye, ear, brow, and lips-A to lips-X
+    drawings: dict[str, Drawing]  # eye, brow, and lips-A to lips-X
     lid: Lid
 
     def drawing(self, kind: str, shape: str) -> Drawing:
@@ -158,17 +158,17 @@ def load_face_set(folder: Path) -> FaceSet:
     except (OSError, ValueError):
         raise MouseError(f"The face set “{folder.name}” could not be read.") from None
     parts = data.get("parts", {})
-    missing = [kind for kind in ("eye", "ear", "brow", "lips") if kind not in parts]
+    missing = [kind for kind in ("eye", "brow", "lips") if kind not in parts]
     missing += [f"mouth shape {s}" for s in SHAPES if s not in parts.get("lips", {}).get("mouths", {})]
     if missing:
         raise MouseError(f"The face set “{folder.name}” is missing: {', '.join(missing)}.")
     try:
-        drawings = {kind: _drawing(parts[kind]) for kind in ("eye", "ear", "brow")}
+        drawings = {kind: _drawing(parts[kind]) for kind in ("eye", "brow")}
         drawings |= {f"lips-{shape}": _drawing(parts["lips"]["mouths"][shape]) for shape in SHAPES}
         lid = parts["eye"]["lid"]
         eyelid = Lid(parse_path(lid["outline"]), lid["color"], lid["top"], lid["height"], lid["open"], lid["crease"],
                      lid["line"], lid.get("lash") and _layer(lid["lash"]))  # fmt: skip
-        tints = {kind: parts[kind]["tint"] for kind in ("eye", "ear", "brow", "lips")}
+        tints = {kind: parts[kind]["tint"] for kind in ("eye", "brow", "lips")}
         return FaceSet(data["name"], folder.name, tints, drawings, eyelid)
     except (KeyError, TypeError, ValueError) as error:
         raise MouseError(f"The face set “{folder.name}” has a mistake in its face.json ({error}).") from error

@@ -10,7 +10,7 @@ from mouse.core.placing import CORNERS, HALF_SIZE, apply, can_be_drawn, full_mat
 from mouse.core.project import Part
 
 WIDTH, HEIGHT = 900, 600
-LIPS = 6
+LIPS = 4
 
 
 @pytest.fixture
@@ -49,14 +49,14 @@ def test_any_plane_change_moves_a_part_exactly(flip, corners):
 
 
 def test_dragging_a_corner_moves_only_that_corner(editor):
-    editor.select([4])
+    editor.select([2])
     before = editor.frame.copy()
     gesture(editor, lambda: editor.drag_corner(1, 5, 5), lambda: editor.drag_corner(1, -12, 9))
     assert np.allclose(editor.frame[1], before[1] + (-12, 9))
     assert np.allclose(np.delete(editor.frame, 1, 0), np.delete(before, 1, 0))
 
 
-@pytest.mark.parametrize("chosen", [[4], [2], [LIPS], range(7)])
+@pytest.mark.parametrize("chosen", [[2], [0], [LIPS], range(5)])
 @pytest.mark.parametrize("way", [(4000, 0), (0, 4000), (-4000, -4000), (900, -700)])
 def test_a_corner_can_never_tear_a_part(editor, chosen, way):
     editor.select(chosen)
@@ -77,19 +77,19 @@ def test_tilting_the_whole_face_moves_every_part_together(editor):
 
 
 def test_moving_a_group_stays_on_the_photo(editor):
-    editor.select([4, 5])
-    gap = editor.parts[5].x - editor.parts[4].x
+    editor.select([2, 3])
+    gap = editor.parts[3].x - editor.parts[2].x
     gesture(editor, lambda: editor.move(5000, -5000))
-    assert max(p.x for p in editor.parts) == pytest.approx(1) and editor.parts[4].y == editor.parts[5].y == pytest.approx(0)
-    assert editor.parts[5].x - editor.parts[4].x == pytest.approx(gap)
+    assert max(p.x for p in editor.parts) == pytest.approx(1) and editor.parts[2].y == editor.parts[3].y == pytest.approx(0)
+    assert editor.parts[3].x - editor.parts[2].x == pytest.approx(gap)
 
 
 def test_snapping_lines_parts_up(editor):
-    gesture(editor, lambda: editor.select([4]), lambda: editor.begin(), lambda: editor.move(3, 40))
-    level = editor.parts[5].y * HEIGHT
+    gesture(editor, lambda: editor.select([2]), lambda: editor.begin(), lambda: editor.move(3, 40))
+    level = editor.parts[3].y * HEIGHT
     editor.begin()
     guides = editor.move(0, -37, snap=6)
-    assert editor.parts[4].y == pytest.approx(editor.parts[5].y) and [(g.axis, round(g.at)) for g in guides] == [("y", round(level))]
+    assert editor.parts[2].y == pytest.approx(editor.parts[3].y) and [(g.axis, round(g.at)) for g in guides] == [("y", round(level))]
     assert editor.move(0, -25, snap=6) == []
     editor.end()
 
@@ -114,10 +114,10 @@ def test_group_turn_and_size_keep_plain_numbers(editor):
 
 def test_sizes_match_the_design_and_stop_at_its_limits(editor):
     shown = []
-    for i in range(7):
+    for i in range(5):
         editor.select([i])
         shown.append(round(editor.value("size")))
-    assert shown == [106, 106, 88, 88, 106, 106, 112]
+    assert shown == [88, 88, 106, 106, 112]
     gesture(editor, lambda: editor.size_by(100))
     assert editor.value("size") == pytest.approx(220)
     gesture(editor, lambda: editor.size_by(0))
@@ -138,12 +138,12 @@ def test_one_gesture_is_one_undo_step(editor):
 
 
 def test_mirror_one_part_and_the_whole_face(editor):
-    editor.select([4])
+    editor.select([2])
     gesture(editor, lambda: editor.set_value("size", 150), lambda: editor.end(), lambda: editor.begin(), lambda: editor.set_value("turn", 20))
     gesture(editor, lambda: editor.drag_corner(0, -8, -5))
     editor.mirror()
-    left, right = part_quad(editor.parts[4], WIDTH, HEIGHT), part_quad(editor.parts[5], WIDTH, HEIGHT)
-    middle = np.array([(p.x * WIDTH, p.y * HEIGHT) for p in editor.parts[4:6]])
+    left, right = part_quad(editor.parts[2], WIDTH, HEIGHT), part_quad(editor.parts[3], WIDTH, HEIGHT)
+    middle = np.array([(p.x * WIDTH, p.y * HEIGHT) for p in editor.parts[2:4]])
     flipped = (left - middle[0]) * (-1, 1) + middle[1]
     assert np.allclose(right[[1, 0, 3, 2]], flipped)
     editor.select([])
@@ -152,7 +152,7 @@ def test_mirror_one_part_and_the_whole_face(editor):
     assert np.allclose(quads(editor), [part_quad(p, WIDTH, HEIGHT) for p in before])
 
 
-def test_ears_mirror_through_their_flip(editor):
+def test_eyebrows_mirror_through_their_flip(editor):
     editor.select([0])
     gesture(editor, lambda: editor.drag_corner(0, -8, -5))
     editor.mirror()
@@ -162,13 +162,13 @@ def test_ears_mirror_through_their_flip(editor):
 
 
 def test_add_duplicate_delete_and_names(editor):
-    editor.select([4])
+    editor.select([2])
     editor.delete()
-    assert len(editor.parts) == 6 and editor.selected == ()
+    assert len(editor.parts) == 4 and editor.selected == ()
     editor.add("eye")
-    assert editor.name(6) == "Left eye" and editor.selected == (6,)
+    assert editor.name(4) == "Left eye" and editor.selected == (4,)
     editor.duplicate()
-    assert editor.name(7) == "Left eye 2" and editor.parts[7].x > editor.parts[6].x
+    assert editor.name(5) == "Left eye 2" and editor.parts[5].x > editor.parts[4].x
     editor.add("lips")
     lips = [p for p in editor.parts if p.kind == "lips"]
     assert len(lips) == 2 and (lips[0].x, lips[0].y) != (lips[1].x, lips[1].y)
@@ -176,10 +176,10 @@ def test_add_duplicate_delete_and_names(editor):
     editor.delete()
     assert editor.parts == ()
     editor.mirror(), editor.duplicate(), editor.reset()
-    assert len(editor.parts) == 7
+    assert len(editor.parts) == 5
     for _ in range(6):
         editor.undo()
-    assert len(editor.parts) == 7 and not editor.history.can_undo
+    assert len(editor.parts) == 5 and not editor.history.can_undo
 
 
 def test_restacking(editor):
@@ -187,22 +187,22 @@ def test_restacking(editor):
     editor.select([0, 1])
     assert editor.can_restack(1) and not editor.can_restack(-1)
     editor.restack(1)
-    assert editor.selected == (1, 2) and editor.parts[0].kind == "brow"
+    assert editor.selected == (1, 2) and editor.parts[0].kind == "eye"
     for _ in range(10):
         editor.restack(1)
-    assert editor.selected == (5, 6) and not editor.can_restack(1)
+    assert editor.selected == (3, 4) and not editor.can_restack(1)
     for _ in range(5):
         editor.undo()
     assert [p.kind for p in editor.parts] == kinds and not editor.history.can_undo
 
 
 def test_restyling_uses_the_sets_own_colours(editor):
-    editor.select([4])
+    editor.select([2])
     editor.recolour("#112233")
     editor.restyle(["eye"], "clay")
-    assert [p.style for p in editor.parts] == [None] * 4 + ["clay"] * 2 + [None] and editor.parts[4].colour is None
-    assert editor.style_of(["eye"], "paper") == "clay" and editor.style_of(["ear"], "paper") == "paper"
-    assert editor.style_of(["eye", "ear"], "paper") is None
+    assert [p.style for p in editor.parts] == [None] * 2 + ["clay"] * 2 + [None] and editor.parts[2].colour is None
+    assert editor.style_of(["eye"], "paper") == "clay" and editor.style_of(["brow"], "paper") == "paper"
+    assert editor.style_of(["eye", "brow"], "paper") is None
 
 
 def test_a_changed_cutout_leaves_the_face_alone(editor, mask):
@@ -234,6 +234,6 @@ def test_cancelling_a_gesture(editor):
 
 
 def test_corners_and_boxes_agree():
-    assert len(CORNERS) == 4 and set(HALF_SIZE) == {"eye", "ear", "lips", "brow"}
+    assert len(CORNERS) == 4 and set(HALF_SIZE) == {"eye", "lips", "brow"}
     assert can_be_drawn(replace(Part("eye", "L", 0.5, 0.5, 1), corners=((0, 0),) * 4))
     assert not can_be_drawn(replace(Part("eye", "L", 0.5, 0.5, 1), corners=((2, 0), (-2, 0), (0, 0), (0, 0))))

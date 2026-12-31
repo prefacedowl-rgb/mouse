@@ -30,13 +30,14 @@ def test_nothing_is_cut_off(project, shape):
         assert not (alpha[0].any() or alpha[-1].any() or alpha[:, 0].any() or alpha[:, -1].any())
 
 
-def test_ears_reach_past_the_object_and_stay_solid(project):
+def test_parts_that_reach_past_the_object_stay_solid(project):
     renderer = Renderer(replace(project, bounce=0.0), 360)
-    ears = [p for p in project.parts if p.kind == "ear"]
+    parts = [replace(p, x=x) for p, x in zip((q for q in project.parts if q.kind == "eye"), (0.24, 0.76))]
+    renderer = Renderer(replace(project, bounce=0.0, parts=tuple(parts)), 360)
     height, width = project.mask.shape
     outside = 0
-    for ear in ears:
-        x, y = ear.x * width, ear.y * height
+    for part in parts:
+        x, y = part.x * width, part.y * height
         outside += project.mask[int(y), int(x)] == 0
         point = renderer._to_frame.mapXY(x, y)
         assert renderer.straight(0)[int(point.y()), int(point.x()), 3] == 255
@@ -75,7 +76,7 @@ def test_face_sets_load_and_draw(project, folder):
 
 
 def test_broken_face_sets_say_what_is_missing(tmp_path):
-    (tmp_path / "face.json").write_text('{"parts": {"eye": {}, "ear": {}, "lips": {"mouths": {"A": {}}}}}')
+    (tmp_path / "face.json").write_text('{"parts": {"eye": {}, "lips": {"mouths": {"A": {}}}}}')
     with pytest.raises(MouseError, match="brow, mouth shape B"):
         load_face_set(tmp_path)
     with pytest.raises(ValueError):

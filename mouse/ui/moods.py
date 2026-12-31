@@ -36,7 +36,7 @@ from mouse.ui.widgets import Bar, Button, Note, Picker, SidePanel, Slider, Tick,
 from mouse.ui.zoom_canvas import ZoomCanvas
 
 MOOD_ORDER = sorted(MOODS, key=lambda mood: mood == "neutral")  # Neutral last
-SLIDER_NAMES = {"blinking": "Blinking", "brow_movement": "Eyebrow movement", "ear_wiggle": "Ear wiggle", "bounce": "Head bounce"}
+SLIDER_NAMES = {"blinking": "Blinking", "brow_movement": "Eyebrow movement", "bounce": "Head bounce"}
 SHAPE_NAMES = {"X": "Resting", "A": "Closed, as in M, B, P", "B": "Slightly open, as in S, T, EE", "C": "Open, as in E", "D": "Wide open, as in AH",
                "E": "A little round, as in O", "F": "Small and round, as in OO, W", "G": "Teeth on lip, as in F, V", "H": "Tongue up, as in L"}  # fmt: skip
 

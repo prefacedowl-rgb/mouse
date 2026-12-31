@@ -12,7 +12,6 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
-from scipy.signal import bilinear, lfilter
 
 from mouse.animation.moods import mood_range, mood_values
 from mouse.core.project import Project
@@ -34,7 +33,6 @@ DOUBLE_BLINK_CHANCE = 0.15
 GLANCE_X, GLANCE_Y, GLANCE_MOVE = 8.0, 4.5, 0.05
 
 BROW_LIFT = 13.0  # at full slider
-EAR_TURN = 13.0  # degrees, at full slider
 SQUASH, SQUASH_SECONDS = 0.10, 0.10
 _OPENNESS = {"X": 0, "A": 0, "B": 1, "G": 1, "F": 1, "H": 2, "C": 2, "E": 2, "D": 3}
 
@@ -59,10 +57,9 @@ class Look:
     gaze: tuple[float, float]
     brow_lift: float
     brow_angle: float
-    ear_turn: float
 
 
-STILL = Look(Pose(), "X", 0, 0, 0, 0, 0, (0, 0), 0, 0, 0)  # a calm face, not moving
+STILL = Look(Pose(), "X", 0, 0, 0, 0, 0, (0, 0), 0, 0)  # a calm face, not moving
 
 
 class Motion:
@@ -77,7 +74,6 @@ class Motion:
         self._last = count - 1
         self._lift, self._turn = self._bounce(loud, clock)
         self._brow = self._brows(emphasis, project.pitch.semitones, count)
-        self._ear = self._ears(emphasis, count)
         self._blinks = self._plan_blinks()
         self._glances = self._plan_glances()
 
@@ -95,7 +91,6 @@ class Motion:
             gaze=self._gaze(seconds),
             brow_lift=mood["brow_lift"] + self._read(self._brow, seconds),
             brow_angle=mood["brow_angle"],
-            ear_turn=self._read(self._ear, seconds),
         )
 
     def _read(self, values: np.ndarray, seconds: float) -> float:
@@ -117,13 +112,6 @@ class Motion:
         high = np.clip(_fit(semitones, count) / 5, -0.35, 1)
         raised = np.clip(0.75 * high + 0.6 * emphasis, -0.35, 1)
         return BROW_LIFT * self._project.brow_movement * gaussian_filter1d(raised, 0.05 * STEPS, mode="nearest")
-
-    def _ears(self, emphasis: np.ndarray, count: int) -> np.ndarray:
-        """A weight on a spring, pushed by loud syllables. It overshoots, then settles."""
-        swings, damping = 2 * np.pi * 3.2, 0.22
-        top, bottom = bilinear([swings**2], [1, 2 * damping * swings, swings**2], fs=STEPS)
-        moved = lfilter(top, bottom, emphasis)
-        return EAR_TURN * self._project.ear_wiggle * np.tanh(1.3 * moved)
 
     def _plan_blinks(self) -> list[float]:
         slider = self._project.blinking

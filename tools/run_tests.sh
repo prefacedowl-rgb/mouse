@@ -9,7 +9,7 @@ jobs() {  # test files: a name to show, the file, and which of its tests: every 
     name=$(basename "$file" .py)
     case $name in
       test_live | test_go_live) ;;
-      test_app | test_cutout | test_face_screen | test_moods_screen | test_export_screen) echo "$name-1 $file 0"; echo "$name-2 $file 1" ;;  # these wait for a real window or the model
+      test_app | test_cutout | test_face_screen | test_moods_screen | test_export_screen | test_real_screen) echo "$name-1 $file 0"; echo "$name-2 $file 1" ;;  # these wait for a real window or the model
       *) echo "$name $file -" ;;
     esac
   done

@@ -15,9 +15,9 @@ from mouse.core.history import History
 from mouse.core.placing import CORNERS, HALF_SIZE, Point, apply, can_be_drawn, part_quad, quad_to_quad, transform
 from mouse.core.project import Part, default_face, face_scale, object_box
 
-KINDS = ("eye", "ear", "lips", "brow")  # the order the design lists them in
+KINDS = ("eye", "lips", "brow")  # the order the design lists them in
 SMALLEST, LARGEST = 30, 220  # percent, for the size slider
-_NAMES = {"eye": "eye", "ear": "ear", "brow": "eyebrow", "lips": "Lips"}
+_NAMES = {"eye": "eye", "brow": "eyebrow", "lips": "Lips"}
 _SIDES = {"L": "Left ", "R": "Right ", "": ""}
 _DUPLICATE_STEP = 24  # in the design's units
 _LOOK = ("shadow", "blend", "opacity")

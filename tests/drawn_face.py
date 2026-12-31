@@ -5,8 +5,8 @@ import numpy as np
 import skia
 
 
-def draw_face(width=1280, height=720, at=(640, 370), size=1.0, turn=0.0, mouth=0.0, blink=0.0, skin=(224, 172, 140)) -> np.ndarray:
-    """RGB. `turn` tips the head in degrees; `mouth` and `blink` go from 0 to 1."""
+def draw_face(width=1280, height=720, at=(640, 370), size=1.0, turn=0.0, mouth=0.0, blink=0.0, skin=(224, 172, 140), wide=1.0, teeth=False) -> np.ndarray:
+    """RGB. `turn` tips the head in degrees; `mouth` and `blink` go from 0 to 1; `wide` makes the lips narrower or wider."""
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorSetRGB(70, 90, 105))
@@ -48,12 +48,12 @@ def draw_face(width=1280, height=720, at=(640, 370), size=1.0, turn=0.0, mouth=0
     for side in (-1, 1):
         canvas.drawOval(oval(side * 14, 62, 15, 8), paint(0.4, 2))
     opened = 55 * mouth
-    canvas.drawOval(oval(0, 112 + opened / 2, 104 - 14 * mouth, 32 + opened), paint(colour=(186, 84, 84)))
+    canvas.drawOval(oval(0, 112 + opened / 2, (104 - 14 * mouth) * wide, 32 + opened), paint(colour=(186, 84, 84)))
     if mouth > 0.05:
         canvas.save()
-        canvas.clipPath(skia.Path().addOval(oval(0, 112 + opened / 2, 80 - 12 * mouth, 4 + opened)), doAntiAlias=True)
+        canvas.clipPath(skia.Path().addOval(oval(0, 112 + opened / 2, (80 - 12 * mouth) * wide, 4 + opened)), doAntiAlias=True)
         canvas.drawPaint(paint(colour=(46, 14, 16)))
-        canvas.drawRect(oval(0, 108, 80, 18), paint(colour=(238, 234, 222)))
+        canvas.drawRect(oval(0, 108, 80, 70 if teeth else 18), paint(colour=(238, 234, 222)))
         canvas.drawOval(oval(0, 124 + opened, 60, 34), paint(colour=(190, 80, 84)))
         canvas.restore()
     else:

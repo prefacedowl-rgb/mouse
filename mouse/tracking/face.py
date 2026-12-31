@@ -24,6 +24,15 @@ _SURE = 0.5
 
 
 @dataclass(frozen=True, eq=False)
+class Layer:
+    """Another picture to take a part of the face from, bent to the same expression."""
+
+    picture: np.ndarray
+    points: np.ndarray  # (468, 2) in pixels of that picture
+    amount: np.ndarray  # (468,): how much of it shows at each point
+
+
+@dataclass(frozen=True, eq=False)
 class Face:
     """Lengths are in centimetres of an average head, with y up and z towards the camera."""
 
@@ -33,6 +42,7 @@ class Face:
     turn: np.ndarray  # 3x3: from the straight face to how it is held
     middle: np.ndarray  # where the head's centre is, in pixels
     scale: float  # pixels for each centimetre
+    layers: tuple[Layer, ...] = ()  # drawn over the picture, in order
 
     def to_picture(self, straight: np.ndarray) -> np.ndarray:
         """From places on the straight face to pixels."""

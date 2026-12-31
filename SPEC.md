@@ -79,7 +79,7 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 | 2 | Real-face prototype window, beside a reference frame | Done, not yet compared: `reference/look.mkv` is missing |
 | 3 | OBS output, measured | Mac measured without OBS itself; Windows not yet run |
 | 4 | Go Live screen, guide, sync test, hotkeys, quality modes | Done |
-| 5 | Video file mode and export; ears removed everywhere | |
+| 5 | Video file mode and export; ears removed everywhere | Done, tested with drawn faces; a real recording not yet tried |
 | 6 | Mouth Set and audio-only mode | |
 | 7 | Mac version, with Syphon | |
 | 8 | Optional `.glb` objects | |

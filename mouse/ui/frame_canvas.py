@@ -3,9 +3,10 @@
 import math
 from dataclasses import replace
 
+import numpy as np
 import skia
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPen
 
 from mouse.animation.motion import STILL, Motion
 from mouse.core.project import Framing, Part
@@ -33,6 +34,7 @@ class FrameCanvas(ZoomCanvas):
         self.is_locked = False
         self._scene: Scene | None = None
         self._area: skia.Rect | None = None
+        self._pixels: np.ndarray | None = None  # the whole frame, already drawn, for a real face
         self._layer = SkiaLayer()
         self._tool: str | None = None
         self._from, self._press = self.framing, QPointF()
@@ -42,8 +44,17 @@ class FrameCanvas(ZoomCanvas):
         self._scene, self._area = Scene(picture, parts, face_set, movement), area
         self.set_framing(self.framing)
 
+    def show_area(self, area: skia.Rect) -> None:
+        """For a real face: the picture itself comes from `show_pixels`."""
+        self._scene, self._area = None, area
+        self.set_framing(self.framing)
+
+    def show_pixels(self, pixels: np.ndarray) -> None:
+        self._pixels = pixels
+        self.update()
+
     def clear(self) -> None:
-        self._scene = self._area = self.photo_size = self.motion = self._tool = None
+        self._pixels = self._scene = self._area = self.photo_size = self.motion = self._tool = None
         self.seconds = 0.0
         self.fit()
 
@@ -75,12 +86,19 @@ class FrameCanvas(ZoomCanvas):
     # Drawing
 
     def paint_middle(self, painter: QPainter) -> None:
-        if self._scene is None:
+        if self._scene is None and (self._pixels is None or self._area is None):
             super().paint_middle(painter)
             return
         box = self.photo_box()
         draw_mat(painter, box)
         painter.fillRect(box.intersected(QRectF(self.rect())), QColor(*self.background) if self.background else checkerboard())
+        if self._scene is None:
+            height, width = self._pixels.shape[:2]
+            if abs(width / height - self.photo_size[0] / self.photo_size[1]) < 0.02:  # not the one from before another shape was chosen
+                painter.drawImage(box, QImage(self._pixels.data, width, height, self._pixels.strides[0], QImage.Format.Format_RGBA8888))
+            if self.can_place:
+                self._draw_handles(painter, box)
+            return
         canvas, ratio = self._layer.begin(self)
         to_frame, scale = frame_matrix(self._area, *self.photo_size, self.framing)
         size = box.width() / self.photo_size[0] * ratio

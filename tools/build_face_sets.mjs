@@ -5,7 +5,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 
 const html = readFileSync('design/Main.dc.html', 'utf8');
 const code = html.slice(html.indexOf('const INK ='), html.indexOf('const P = (id'));
-const art = new Function(code + '; return { COL, NAMES, STYLES, HALF, eye, ear, brow, lips };')();
+const art = new Function(code + '; return { COL, NAMES, STYLES, HALF, eye, brow, lips };')();
 
 const TINT = '#C010C0'; // stand-in for "the part's own colour"
 const MOUTHS = { A: 'M', B: 'S', C: 'E', D: 'AA', E: 'O', F: 'OO', G: 'F', H: 'L', X: 'rest' };
@@ -39,7 +39,7 @@ for (const st of art.STYLES) {
   const face = {
     version: 1, name: art.NAMES[st], anchor: [0, 0],
     parts: {
-      eye: part('eye', eye), ear: part('ear', withShadow(k => art.ear(st, TINT, k))),
+      eye: part('eye', eye), 
       brow: part('brow', withShadow(k => art.brow(st, TINT, k))), lips: part('lips', { mouths }),
     },
   };

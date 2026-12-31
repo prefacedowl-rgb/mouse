@@ -18,11 +18,12 @@ import numpy as np
 from mouse.animation.moods import MoodSpan
 from mouse.core.errors import MouseError
 from mouse.core.photo import Photo, load_photo
-from mouse.core.project import Framing, Part
+from mouse.core.project import Framing, Part, RealFace
 from mouse.lipsync.timeline import MouthFix
 
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 VOICE_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
+VIDEO_TYPES = (".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi")
 FILE_NAME = re.compile(r"(photo|voice)(-[0-9a-f]{8})?\.[a-z0-9]{2,4}")
 
 
@@ -46,7 +47,9 @@ class Content:
     """Everything in a project except pictures and sound."""
 
     photo: Media | None = None
-    voice: Media | None = None
+    voice: Media | None = None  # a recording, or a video of the user talking
+    style: str = "real"  # the user's own face; "drawn" is for projects from before that
+    real: RealFace = RealFace()
     language: str = "en"
     edges: Edges = Edges()
     parts: tuple[Part, ...] | None = None  # None until the face has been placed
@@ -55,7 +58,6 @@ class Content:
     mouth_fixes: tuple[MouthFix, ...] = ()  # in samples of the 16 kHz sound
     blinking: float = 0.5
     brow_movement: float = 0.5
-    ear_wiggle: float = 0.5
     bounce: float = 0.5
     seed: int = 1
     # The video
@@ -63,6 +65,10 @@ class Content:
     quality: str = "1080p"
     key_colour: str = "auto"  # auto is the one least like the object
     framing: Framing = Framing()
+
+    @property
+    def has_video(self) -> bool:
+        return self.voice is not None and Path(self.voice.file).suffix in VIDEO_TYPES
 
 
 @dataclass(eq=False)
@@ -116,7 +122,7 @@ class Document:
     def use_photo(self, media: Media, photo: Photo) -> None:
         """Everything made from an older photo is cleared."""
         self._photo = photo
-        self.update(photo=media, edges=Edges(), parts=None)
+        self.update(photo=media, edges=Edges(), parts=None, real=replace(self.content.real, middle=None))
         self.set_masks(None, None)
 
     def copy_voice(self, source: Path) -> Media:
@@ -138,7 +144,7 @@ class Document:
         return self._photo
 
     def _copy_in(self, source: Path, kind: str) -> Media:
-        _check_type(source, PHOTO_TYPES if kind == "photo" else VOICE_TYPES)
+        _check_type(source, PHOTO_TYPES if kind == "photo" else VOICE_TYPES if self.content.style == "drawn" else (*VOICE_TYPES, *VIDEO_TYPES))
         name = f"{kind}-{uuid.uuid4().hex[:8]}{source.suffix.lower()}"
         try:
             shutil.copyfile(source, self.folder / name)

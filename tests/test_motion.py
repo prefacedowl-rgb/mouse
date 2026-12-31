@@ -6,7 +6,7 @@ import soundfile
 from scipy.ndimage import gaussian_filter1d
 
 from mouse.animation.moods import MOODS, MoodSpan, mood_values
-from mouse.animation.motion import BLINK, DOUBLE_BLINK_CHANCE, EAR_TURN, GLANCE_X, GLANCE_Y, SQUASH, Motion, extreme_poses
+from mouse.animation.motion import BLINK, DOUBLE_BLINK_CHANCE, GLANCE_X, GLANCE_Y, SQUASH, Motion, extreme_poses
 from mouse.audio.loudness import Loudness
 from mouse.audio.pitch import Pitch, measure_pitch
 from mouse.cli import _moods
@@ -24,7 +24,7 @@ def long_project(project):
     speaking = (time % 20 < 14) & (np.sin(2 * np.pi * 2.3 * time) > 0)
     mouth = MouthTimeline.from_cues([(i * 0.2, "XDBAEC"[i % 6]) for i in range(seconds * 5)], seconds * 1000, 1000)
     return replace(project, mouth=mouth, loudness=Loudness(gaussian_filter1d(speaking.astype(np.float32), 12)), pitch=Pitch(6 * np.sin(time)),
-                   blinking=0.5, brow_movement=0.5, ear_wiggle=0.5, bounce=0.5)  # fmt: skip
+                   blinking=0.5, brow_movement=0.5, bounce=0.5)  # fmt: skip
 
 
 def looks(project, start=0.0, end=60.0):
@@ -70,24 +70,21 @@ def test_silence_rests_the_mouth_but_the_object_stays_alive(project):
     assert {look.shape for look in seen} == {"X"}
     assert max(look.blink for look in seen) > 0.9
     assert len({look.pose for look in seen}) > 100
-    assert max(abs(look.ear_turn) for look in seen) < 0.01
 
 
 def test_sliders_at_zero_stop_each_movement(long_project):
-    still = looks(replace(long_project, blinking=0, brow_movement=0, ear_wiggle=0, bounce=0))
-    assert {(look.blink, look.brow_lift, look.ear_turn, look.pose.lift, look.pose.turn) for look in still} == {(0, 0, 0, 0, 0)}
+    still = looks(replace(long_project, blinking=0, brow_movement=0, bounce=0))
+    assert {(look.blink, look.brow_lift, look.pose.lift, look.pose.turn) for look in still} == {(0, 0, 0, 0)}
 
 
 def test_movement_stays_in_range_and_is_smooth(long_project):
-    lively = replace(long_project, blinking=1, brow_movement=1, ear_wiggle=1, bounce=1, moods=(MoodSpan(0, 600, "excited"),))
+    lively = replace(long_project, blinking=1, brow_movement=1, bounce=1, moods=(MoodSpan(0, 600, "excited"),))
     seen = looks(lively, 0, 120)
     lift, turn = np.array([(look.pose.lift, look.pose.turn) for look in seen]).T
     limits = extreme_poses(1)
     assert lift.min() >= 0 and lift.max() <= max(p.lift for p in limits)
     assert np.abs(turn).max() <= max(p.turn for p in limits)
-    ears, brows = np.array([(look.ear_turn, look.brow_lift) for look in seen]).T
-    assert 3 < np.abs(ears).max() <= EAR_TURN and ears.min() < 0  # it swings back past the middle
-    assert np.abs(np.diff(ears)).max() < 9 and np.abs(np.diff(brows)).max() < 6
+    assert np.abs(np.diff([look.brow_lift for look in seen])).max() < 6
     assert max(abs(look.squash) for look in seen) <= SQUASH
 
 

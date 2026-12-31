@@ -52,7 +52,7 @@ def project():
 
 
 def make_project() -> Project:
-    """An orange square whose ears reach past it, opening its mouth during SPEAKING."""
+    """An orange square whose eyes reach past it, opening its mouth during SPEAKING."""
     mask = np.zeros((500, 600), np.uint8)
     mask[100:400, 150:450] = 255
     rgb = np.zeros((500, 600, 3), np.uint8)
@@ -62,8 +62,8 @@ def make_project() -> Project:
     for a, b in SPEAKING:
         levels[int(a * 100) : int(b * 100)] = 1
     mouth = MouthTimeline.from_cues(cues, int(LENGTH * RATE), RATE)
-    return Project(rgb, mask, default_face(mask, size=2.2), mouth, Loudness(levels), Pitch(6 * levels),
-                   blinking=1.0, brow_movement=1.0, ear_wiggle=1.0, bounce=1.0)  # fmt: skip
+    return Project(rgb, mask, default_face(mask, size=2.6), mouth, Loudness(levels), Pitch(6 * levels),
+                   blinking=1.0, brow_movement=1.0, bounce=1.0)  # fmt: skip
 
 
 @pytest.fixture

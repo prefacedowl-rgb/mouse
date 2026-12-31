@@ -12,7 +12,7 @@ from mouse.lipsync.timeline import MouthTimeline
 
 @dataclass(frozen=True)
 class Part:
-    kind: str  # eye, ear, brow or lips
+    kind: str  # eye, brow or lips
     side: str  # L, R, or empty
     x: float  # centre, as a fraction of the photo's width
     y: float  # centre, as a fraction of the photo's height
@@ -58,7 +58,6 @@ class Project:
     # Sliders, 0 (none) to 1
     blinking: float = 0.5
     brow_movement: float = 0.5
-    ear_wiggle: float = 0.5
     bounce: float = 0.5
     seed: int = 1  # decides the random blinks and glances
 
@@ -67,10 +66,27 @@ class Project:
         return self.mouth.length / self.mouth.rate
 
 
+@dataclass(frozen=True)
+class RealFace:
+    """How the user's own eyes, nose and mouth sit on the object. Fractions, unless it says otherwise."""
+
+    size: float = 1.0
+    eyes: float = 1.0
+    mouth: float = 1.0
+    nose: float = 0.8  # strength
+    has_nose: bool = True
+    match: float = 0.9
+    softness: float = 0.5
+    brightness: float = 1.0
+    strength: float = 1.0  # of the movement
+    middle: tuple[float, float] | None = None  # of the face, on the object; None is where there is most room
+    mirror: bool = False
+    later: int = 0  # milliseconds the face comes after the sound; for fine-tuning only
+
+
 # The design's face, straightened to look at the viewer:
 # kind, side, x, y, size, turn, flip. Distances are in design units from the centre.
 _FACE = (
-    ("ear", "L", -136, -138, 1.06, -15, False), ("ear", "R", 136, -138, 1.06, 15, True),
     ("brow", "L", -89, -55, 0.88, -6, False), ("brow", "R", 89, -55, 0.88, 6, True),
     ("eye", "L", -79, 26, 1.06, 0, False), ("eye", "R", 79, 26, 1.06, 0, False),
     ("lips", "", 0, 140, 1.12, 0, False),
