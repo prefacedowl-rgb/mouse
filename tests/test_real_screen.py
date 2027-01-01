@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from conftest import decode, probe
+from conftest import NO_CARD, decode, probe
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
@@ -52,7 +52,7 @@ def test_the_whole_way_to_a_video(window, real, tmp_path, monkeypatch):
     assert window.export.back_button.text() == "Your face"
     save_as(monkeypatch, tmp_path / "out.mov")
     window.export._choose(quality="720p")
-    export(window.export, 60)
+    export(window.export, 300 if NO_CARD else 60)
     assert window.export.canvas.card.title == "Your video is ready"
     found = probe(tmp_path / "out.mov")
     assert "audio" in found and int(found["video"]["nb_frames"]) == 186

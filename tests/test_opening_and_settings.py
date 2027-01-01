@@ -108,6 +108,16 @@ def test_a_chosen_theme_does_not_follow_the_computer(application):
         theme.choose("light")
 
 
+def test_the_theme_can_change_again_and_again(window):
+    try:
+        for dark in [True, False] * 20:
+            theme.choose("dark" if dark else "light")
+            rest(5)
+            assert theme.now().is_dark == dark
+    finally:
+        theme.choose("light")
+
+
 def test_the_save_folder_is_used_and_a_missing_one_is_not(window, tmp_path):
     settings, chosen, last = window.settings, tmp_path / "chosen", tmp_path / "last"
     last.mkdir()

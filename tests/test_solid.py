@@ -5,6 +5,7 @@ import struct
 
 import numpy as np
 import pytest
+from conftest import needs_card
 from drawn_face import draw_face
 from glb import make_mug, mug_picture, write_glb
 
@@ -171,6 +172,7 @@ def test_not_a_model_at_all(tmp_path, mug):
         load_model(tmp_path / "no.glb")
 
 
+@needs_card
 def test_simple_graphics_without_smoothing_are_enough(solid, monkeypatch):
     """Some computers, such as those without a graphics card, look at only one spot of each pixel."""
     from mouse.render import live

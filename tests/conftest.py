@@ -18,6 +18,11 @@ RATE = 16000
 SPEAKING = [(1.0, 1.4), (3.0, 3.4), (5.0, 5.4)]  # seconds; near the start, middle and end
 LENGTH = 6.21  # not a whole number of frames
 
+# GitHub's Windows computers draw without a graphics card, only a few pictures a second. There, the tests check
+# what happens but not how fast. Speed on Windows has to be measured on a real PC.
+NO_CARD = bool(os.environ.get("MOUSE_NO_GRAPHICS_CARD"))
+needs_card = pytest.mark.skipif(NO_CARD, reason="measures speed, which needs a graphics card")
+
 
 def pytest_collection_modifyitems(items):
     """tools/run_tests.sh runs the two halves of a slow file side by side."""

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import needs_card
 from pretend_camera import PretendCamera
 
 from mouse.live.camera import camera_order
@@ -55,6 +56,7 @@ def test_only_the_newest_is_kept():
     assert slot.take(2) == "late"
 
 
+@needs_card
 def test_live_keeps_up_and_recovers(thing):
     camera, kept = PretendCamera(30), Kept()
     engine = Engine(LiveSettings(), *thing, open_camera=lambda wish: camera, make_output=lambda: kept).start()

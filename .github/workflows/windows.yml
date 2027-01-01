@@ -23,6 +23,7 @@ jobs:
         part: [0, 1, 2, 3, 4, 5]
     env:
       PYTHONUTF8: 1
+      MOUSE_NO_GRAPHICS_CARD: 1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -5,6 +5,7 @@ import os
 import numpy as np
 import pytest
 from glb import make_mug
+from conftest import NO_CARD
 from test_app import answers, application, files, until, window  # noqa: F401 (fixtures)
 from test_go_live import live  # noqa: F401
 from test_moods_screen import FakeSound
@@ -86,7 +87,7 @@ def test_a_3d_object_goes_live(live, window, mug):  # noqa: F811
     until(lambda: live.engine and live.engine.readings.has_face and live.stage.pixels is not None)
     live._place_face(0.42, 0.5)
     assert live.object.middle and 0 < live.object.middle[0] < 1
-    until(lambda: live.engine.readings.fps > 20 and "30" in live.numbers.text())
+    until(lambda: live.engine.readings.fps > (0.5 if NO_CARD else 20) and "30" in live.numbers.text())
     keep(window, "3d-live")
     live.front.turn.slider.setValue(-40)  # also while live
     until(lambda: live.object.front == (-40, 0) and live._loaded[3].turn == -40)

@@ -6,6 +6,7 @@ from functools import partial
 
 import numpy as np
 import pytest
+from conftest import needs_card
 from drawn_person import LOOKS, RATE, record_set, voice
 from PySide6.QtCore import QTimer
 from test_app import application, disc, files, rest, until, window  # noqa: F401 (fixtures)
@@ -87,6 +88,7 @@ def test_too_little_to_learn_from():
     assert SoundEar.learn({}) is None and SoundEar.learn({letter: np.zeros(32000) for letter in "ABCDEFGH"}) is None
 
 
+@needs_card
 def test_the_engine_without_a_camera(mouths, ear):
     y, x = np.mgrid[:400, :500]
     mask = ((((x - 250) / 220) ** 2 + ((y - 200) / 170) ** 2 < 1) * 255).astype(np.uint8)

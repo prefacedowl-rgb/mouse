@@ -7,6 +7,7 @@ import pytest
 from pretend_camera import PretendCamera
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtTest import QTest
+from conftest import NO_CARD
 from test_app import answers, application, disc, files, make_project, middle, rest, until, window  # noqa: F401
 from test_live import Kept
 from test_live_parts import say_pa
@@ -171,7 +172,7 @@ def test_the_picture_goes_on_behind_other_windows(window, live, files):  # noqa:
     rest(300)
     before = live.engine.newest[1]
     rest(1000)
-    assert live.engine.newest[1] > before and live.engine.readings.fps > 20
+    assert live.engine.newest[1] > before and live.engine.readings.fps > (0.5 if NO_CARD else 20)
     window.showNormal()
 
 
