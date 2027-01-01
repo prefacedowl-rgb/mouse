@@ -31,8 +31,11 @@ from mouse.core.project_file import open_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
 from mouse.cutout.service import cut_out
-from mouse.export.exporter import DiskFull, check_space, estimate_size, export_video, frame_count, free_space, save_picture, show_size
-from mouse.export.formats import FORMATS
+from mouse.export.exporter import DiskFull, Made, check_space, export_video, frame_count, free_space, save_picture, show_size
+from mouse.export.existing import ExistingVideo, check_copy
+from mouse.export.formats import FORMATS, LEVELS
+from mouse.export.plan import plan_export
+from mouse.export.time_left import in_words
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
 from mouse.film.film import Film
 from mouse.film.played import play_video, play_voice
@@ -87,6 +90,11 @@ def _arguments() -> argparse.ArgumentParser:
     parser.add_argument("--quality", default="1080p", choices=list(QUALITIES))
     parser.add_argument("--key", default="auto", choices=["auto", *KEY_COLOURS], help="green screen colour")
     parser.add_argument("--at", type=float, default=0.0, help="time in seconds for a .png picture")
+    parser.add_argument("--format", choices=FORMATS, help="mp4 (green screen), webm (transparent), mask (two MP4s), hevc (transparent, Mac) or mov "
+                        "(ProRes, very large). Left out, the ending decides")
+    parser.add_argument("--level", choices=("small", "balanced", "high"), default="balanced", help="how good the picture is")
+    parser.add_argument("--limit", type=float, metavar="GB", help="the largest size allowed; normally 10 for each hour")
+    parser.add_argument("--shrink", type=Path, metavar="BIG.mov", help="make a video that Mouse exported smaller, instead of --photo or --project")
     parser.add_argument("--check-live", type=float, metavar="SECONDS", help="send a drawn test picture to OBS for so long, without a camera")
     return parser
 
@@ -111,6 +119,11 @@ def run(options: argparse.Namespace) -> None:
     for target in options.out:
         if target.suffix.lower() not in {".png", *(f.suffix for f in FORMATS.values())}:
             raise MouseError(f"“{target.name}” must end in .mov, .webm, .mp4 or .png.")
+    if options.limit is not None and options.limit < 0.001:
+        raise MouseError("The limit must be at least 0.001 GB.")
+    if options.shrink:
+        _shrink(options)
+        return
     sliders = {name: getattr(options, name) for name in SLIDERS}
     if any(value is not None and not 0 <= value <= 100 for value in sliders.values()) or options.face_size <= 0 or options.zoom <= 0:
         raise MouseError("Blink, brows and bounce must be 0 to 100, and sizes must be more than 0.")
@@ -211,31 +224,63 @@ def _make(options: argparse.Namespace, rgb: np.ndarray, mask: np.ndarray, conten
         _save(options, renderer, target)
 
 
-def _save(options: argparse.Namespace, renderer, target: Path) -> None:
+def _shrink(options: argparse.Namespace) -> None:
+    if not options.shrink.is_file():
+        raise MouseError(f"The video “{options.shrink}” was not found.")
+    video = ExistingVideo(options.shrink)
+    options.audio = options.shrink
+    try:
+        for target in options.out:
+            kind = _kind(options, target)
+            if kind == "mov" or target.suffix.lower() == ".png":
+                raise MouseError("Choose an ending of .mp4 or .webm, or --format, to make the video smaller.")
+            if target.exists() and target.samefile(options.shrink):
+                raise MouseError("Choose another name. The original is never replaced.")
+            made = _save(options, video, target)
+            check_copy(video.facts, made, kind)
+            print(f"Before {show_size(video.facts.size)}, now {show_size(made.size)}. The original is unchanged.")
+    finally:
+        video.close()
+
+
+def _kind(options: argparse.Namespace, target: Path) -> str:
+    fitting = [key for key, kind in FORMATS.items() if kind.suffix == target.suffix.lower()]
+    if options.format in fitting:
+        return options.format
+    return {".mp4": "mp4", ".webm": "webm", ".mov": "mov"}.get(target.suffix.lower(), "")
+
+
+def _save(options: argparse.Namespace, renderer, target: Path) -> Made | None:
     if target.suffix.lower() == ".png":
         save_picture(renderer, options.at, target)
         print(f"Saved {target}")
-        return
-    kind = next(f for f in FORMATS.values() if f.suffix == target.suffix.lower())
+        return None
+    kind = FORMATS[_kind(options, target)]
     if not target.parent.is_dir():
         raise MouseError(f"The folder “{target.parent}” does not exist. Choose another folder.")
     key = options.key
     if key == "auto":
         key = suggest_key_colour(renderer.straight(0))
-    expected, free = estimate_size(renderer, kind.key, key), free_space(target.parent)
+    limit = int(options.limit * 1e9) if options.limit else None
+    plan = plan_export(renderer, kind.key, options.level, limit, key, progress=lambda part: _show("Working out the size", part))
     colour = "" if kind.transparent else f", {key} background"
-    print(f"{kind.label}{colour}: {renderer.width}x{renderer.height}, about {show_size(expected)}, {show_size(free)} free")
+    print(f"{kind.label}{colour}: {renderer.width}x{renderer.height}, about {show_size(plan.size)}, {in_words(plan.seconds)}, {show_size(free_space(target.parent))} free")
+    if plan.is_poor:
+        print(f"Note: this is too small for a good picture. Allow at least {plan.sensible / 1e9:.2f} GB, or choose a lower resolution.")
+    elif plan.is_lower:
+        print(f"Note: the quality is a little lower, so that it fits in {show_size(plan.limit)}.")
     try:
-        check_space(expected, target.parent)
+        check_space(plan.size, target.parent, kind.key)
     except DiskFull as error:
         raise MouseError(f"{error} Free some space, or choose WebM or the green screen, which are smaller.") from None
     started = time.monotonic()
-    made = export_video(renderer, options.audio, target, kind.key, key,
-                        lambda done, total: _show(f"Making {target.name}", done / total))  # fmt: skip
+    made = export_video(renderer, options.audio, target, kind.key, key, lambda done, total: _show(f"Making {target.name}", done / total),
+                        plan=plan, may_restart=True)  # fmt: skip
     seconds = time.monotonic() - started
-    print(f"Saved {made.path} ({made.path.stat().st_size / 1e6:.1f} MB, {frame_count(renderer)} frames, {seconds:.0f}s, {made.encoder})")
-    if kind.transparent:
+    print(f"Saved {' and '.join(str(path) for path in (made.path, *made.others))} ({show_size(made.size)}, {made.size} bytes, {frame_count(renderer)} frames, {seconds:.0f}s, {made.encoder})")
+    if kind.key in {"mov", "webm", "hevc"}:
         print("Some video players show transparency as black. That is normal.")
+    return made
 
 
 def main() -> int:

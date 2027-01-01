@@ -261,6 +261,14 @@ class Renderer:
     def close(self) -> None:
         """Nothing has to be let go."""
 
+    def busiest_moment(self) -> float:
+        """Where the voice is loudest, in seconds: there the face and the object move most."""
+        levels = np.asarray(self.project.loudness.levels, float)
+        if len(levels) <= 200:
+            return 0.0
+        sums = np.cumsum(np.insert(levels, 0, 0.0))
+        return float((sums[200:] - sums[:-200]).argmax() / 100)
+
     def draw(self, seconds: float) -> skia.Surface:
         canvas = self._surface.getCanvas()
         canvas.clear(skia.ColorTRANSPARENT)

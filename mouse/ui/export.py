@@ -18,10 +18,11 @@ from mouse.audio.overview import Overview
 from mouse.core.document import Document
 from mouse.core.process import show_in_folder
 from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Project
-from mouse.core.project_file import ZOOMS
-from mouse.export.exporter import SPARE_BYTES, DiskFull, Made, check_space, estimate_size, export_video, free_space, save_picture, show_size
-from mouse.export.formats import FORMATS, GRAPHICS_CARD
+from mouse.core.project_file import MOST_GB, ZOOMS
+from mouse.export.exporter import SPARE_BYTES, DiskFull, Made, check_space, export_video, free_space, names_of, save_picture, show_size, space_needed
+from mouse.export.formats import FORMATS, GRAPHICS_CARD, STEPS
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
+from mouse.export.plan import GB, HOUR, USUAL_LIMIT, Plan, plan_export
 from mouse.export.time_left import TimeLeft, in_words
 from mouse.film.film import Film
 from mouse.film.preview import Preview
@@ -33,14 +34,25 @@ from mouse.ui.player import SoundBar, clock
 from mouse.ui.stage import Card, Screen
 from mouse.ui.theme import INK, MUSTARD, numbers
 from mouse.ui.voice_sound import VoiceSound
-from mouse.ui.widgets import HINT, Bar, Button, Choice, Choices, Note, PartBar, SidePanel, Slider, Tick, Toolbar, text
+from mouse.ui.widgets import HINT, Amount, Bar, Button, Choice, Choices, Note, PartBar, SidePanel, Slider, Tick, Toolbar, text
 
-KINDS = {
-    "mov": ("Transparent video (MOV)", "For video editors. Very large file."),
-    "webm": ("Transparent video (WebM)", "For websites. Small, but slower."),
-    "mp4": ("Green screen (MP4)", "Works in almost every editing app."),
-    "png": ("Transparent picture (PNG)", "Saves the moment you see now."),
+KINDS = {  # the answers to “Where will you use this video?”, and what each one makes
+    "mp4": ("CapCut and most editing apps", "Green screen video (MP4)"),
+    "webm": ("OBS and websites", "Transparent video (WebM)"),
+    "mask": ("Premiere Pro", "Two MP4s: the video and its mask"),
+    "hevc": ("Apps on a Mac", "Transparent video (HEVC MOV)"),
+    "png": ("Just a picture", "Transparent PNG of this moment"),
+    "mov": ("ProRes 4444 (MOV)", "Only if your app asks for it"),
 }
+MASK_HELP = ("In Premiere Pro, put the “_color” video on a track above your background, and the “_mask” video on the track above that. Give the "
+             "“_color” video the effect Track Matte Key. Set Matte to the track of the mask, and Composite Using to Matte Luma.")  # fmt: skip
+HELP = {
+    "webm": "Small, and nothing has to be removed. It takes longer to make.",
+    "mask": MASK_HELP,
+    "hevc": "On Windows the background may show as black, or the video may not open.",
+    "mov": "This kind is very large: often more than 80 GB for one hour.",
+}
+LEVEL_NAMES = {"small": "Small", "balanced": "Balanced", "high": "High"}
 SHAPE_NAMES = {"fit": "Fit", "9:16": "9:16", "1:1": "1:1", "16:9": "16:9"}
 QUALITY_NAMES = {"720p": "720p", "1080p": "1080p", "4k": "4K"}
 SEE_THROUGH = "Some video players show the see-through part as black. That is normal."
@@ -97,6 +109,8 @@ class ExportBar(Bar):
         self.pause_button = Button("Pause", "pause", "outline")
         self.pause_button.setMinimumWidth(110)
         self.cancel_button = Button("Cancel", kind="outline")
+        self.smaller_button = Button("Start again, smaller", "redo", "primary")
+        self.smaller_button.hide()
         side = QVBoxLayout()
         side.setSpacing(8)
         side.addStretch()
@@ -109,6 +123,7 @@ class ExportBar(Bar):
         row.setSpacing(10)
         row.addLayout(side, 1)
         row.addSpacing(10)
+        row.addWidget(self.smaller_button)
         row.addWidget(self.pause_button)
         row.addWidget(self.cancel_button)
 
@@ -124,9 +139,34 @@ class Order:
     framing: Framing
     key_colour: str
     graphics_card: bool
+    level: str
+    limit: int  # bytes
 
     def renderer(self):
         return self.make(QUALITIES[self.quality], self.framing)
+
+    def plan(self, task: Task) -> Plan:
+        renderer = self.renderer()
+        try:
+            return plan_export(renderer, self.kind, self.level, self.limit, self.key_colour, self.graphics_card, task.cancel)
+        finally:
+            renderer.close()
+
+
+def limit_in_bytes(most_gb: float, seconds: float) -> int:
+    """The number in the box counts for each hour, if the video is longer than one."""
+    return int(most_gb * GB * max(1.0, seconds / HOUR))
+
+
+def remarks(plan: Plan, size: str = "a lower resolution") -> str:
+    """What the user should know about the quality, if the limit makes a difference to it."""
+    if plan.is_poor:
+        wanted = plan.sensible * 1.05 / GB  # a little more, so that it works when typed in
+        return f"{show_size(plan.limit)} is too small for a good picture. Allow at least {wanted:.2g} GB, or choose {size}." if wanted < 10 else \
+               f"{show_size(plan.limit)} is too small for a good picture. Allow at least {wanted:.0f} GB, or choose {size}."  # fmt: skip
+    if plan.is_lower:
+        return f"To stay under {show_size(plan.limit)}, the picture is made a little less sharp than you chose."
+    return ""
 
 
 class ExportScreen(Screen):
@@ -151,7 +191,7 @@ class ExportScreen(Screen):
         self._playable: Path | None = None
         self._overview: Overview | None = None
         self._seconds = 0.0
-        self._sizes: dict[tuple, int] = {}
+        self._sizes: dict[tuple, Plan] = {}
         self._measuring: Task | None = None
         self._measured: tuple | None = None
         self._job: Task | None = None
@@ -160,6 +200,8 @@ class ExportScreen(Screen):
         self._pause = threading.Event()
         self._left = TimeLeft()
         self._is_full = False
+        self._growing: tuple[int, int, bool] | None = None  # the size so far, the size expected at the end, and whether that is too much
+        self._plan_now: Plan | None = None
         self._settle_size = QTimer(self)
         self._settle_size.setSingleShot(True)
         self._settle_size.setInterval(SETTLE_MS)
@@ -186,6 +228,7 @@ class ExportScreen(Screen):
         self.progress = ExportBar()
         self.progress.pause_button.clicked.connect(self.toggle_pause)
         self.progress.cancel_button.clicked.connect(self.ask_to_cancel)
+        self.progress.smaller_button.clicked.connect(self.start_smaller)
         self._bottom = QStackedWidget()
         self._bottom.setFixedHeight(100)
         self._bottom.addWidget(self.player)
@@ -199,9 +242,12 @@ class ExportScreen(Screen):
         self.note = Note()
         self.retry_button = Button("Try again", "redo", "outline", on_click=self.retry.emit)
         side.add(self.note, self.retry_button, spacing=8)
-        self.kinds = Choices({key: KindChoice(*words) for key, words in KINDS.items()}, "Kind of file", stacked=True)
+        self.kinds = Choices({key: KindChoice(*words) for key, words in KINDS.items()}, "Where will you use this video?", stacked=True)
         self.kinds.picked.connect(lambda kind: self._choose(file_kind=kind))
-        side.add(text("Kind of file", 18, 700), self.kinds, spacing=8)
+        self.kinds.option("hevc").hide()  # until this computer has shown that it can
+        self._kind_note = text("", 13, mute=True, wrap=True)
+        self.advanced_button = Button("Advanced: very large files", "down", icon_after=True, on_click=self._show_advanced)
+        side.add(text("Where will you use this video?", 18, 700, wrap=True), self.kinds, self._kind_note, self.advanced_button, spacing=8)
 
         self._screen_part = QWidget()
         column = QVBoxLayout(self._screen_part)
@@ -238,11 +284,24 @@ class ExportScreen(Screen):
             column.addWidget(widget)
         side.add(self._place_part)
 
-        self.qualities = Choices({key: Choice(name) for key, name in QUALITY_NAMES.items()}, "Quality")
+        self.qualities = Choices({key: Choice(name) for key, name in QUALITY_NAMES.items()}, "Resolution")
         self.qualities.picked.connect(lambda quality: self._choose(quality=quality))
         self._pixels = text("", 13, mute=True)
         self._pixels.setFont(numbers(13))
-        side.add(text("Quality", weight=600), self.qualities, self._pixels, spacing=8)
+        side.add(text("Resolution", weight=600), self.qualities, self._pixels, spacing=8)
+        self._video_part = QWidget()
+        column = QVBoxLayout(self._video_part)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        self.levels = Choices({key: Choice(name) for key, name in LEVEL_NAMES.items()}, "Quality")
+        self.levels.picked.connect(lambda level: self._choose(level=level))
+        self.most = Amount("Maximum file size", *MOST_GB, "GB")
+        self.most.settled.connect(lambda value: self._choose(most_gb=round(value, 2)))
+        self._most_note = text("", 13, mute=True, wrap=True)
+        for widget in (text("Quality", weight=600), self.levels, text("Maximum file size", weight=600), self.most, self._most_note):
+            column.addWidget(widget)
+        column.insertSpacing(2, 8)
+        side.add(self._video_part)
         self._size_text, self._free_text = text("", weight=600, wrap=True), text("", 13, mute=True, wrap=True)
         self.space_note = Note()
         side.column.addStretch()
@@ -278,6 +337,8 @@ class ExportScreen(Screen):
             option = self.kinds.option(key)
             option.setEnabled(bool(encoders))
             option.explain(KINDS[key][1] if encoders else "This computer can’t make this kind.")
+            if key == "hevc":
+                option.setVisible(bool(encoders))
         self._show_choices()
         self._show_state()
 
@@ -411,6 +472,10 @@ class ExportScreen(Screen):
     # Choices
 
     @property
+    def works(self) -> dict[str, list[str]] | None:
+        return self._works
+
+    @property
     def has_graphics_card(self) -> bool:
         return any(encoder in GRAPHICS_CARD for encoder in (self._works or {}).get("mp4", []))
 
@@ -464,9 +529,17 @@ class ExportScreen(Screen):
         self.kinds.pick(kind)
         self.shapes.pick(content.framing.shape)
         self.qualities.pick(content.quality)
+        self.levels.pick(content.level)
+        self.most.show_value(content.most_gb)
+        self._video_part.setVisible(kind not in {"mov", "png"})
+        self._kind_note.setText(HELP.get(kind, ""))
+        self._kind_note.setVisible(kind in HELP)
+        if kind == "mov":
+            self._advanced = True
+        self._show_advanced_state()
         self._screen_part.setVisible(kind == "mp4")
         self.colours.pick(self.key_colour)
-        best = f"{self._suggested.capitalize()} is least like your object and its face." if self._suggested else ""
+        best = f"{self._suggested.capitalize()} is least like your object and its face. For fine hair, fur or spines, a transparent WebM has cleaner edges." if self._suggested else ""
         self._colour_note.setText(best)
         self._colour_note.setVisible(bool(best))
         self.graphics.setVisible(self.has_graphics_card)
@@ -478,6 +551,19 @@ class ExportScreen(Screen):
         self.export_button.setAccessibleName(self.export_button.text())
         self.export_button.updateGeometry()
         self._show_frame_size()
+
+    _advanced = False
+
+    def _show_advanced(self) -> None:
+        self._advanced = not self._advanced or self.kind == "mov"
+        self._show_advanced_state()
+
+    def _show_advanced_state(self) -> None:
+        self.kinds.option("mov").setVisible(self._advanced)
+        self.advanced_button.setText("Hide very large files" if self._advanced else "Advanced: very large files")
+        self.advanced_button.setAccessibleName(self.advanced_button.text())
+        self.advanced_button.setVisible(self.kind != "mov")
+        self.advanced_button.updateGeometry()
 
     def _show_frame_size(self) -> None:
         framing, fits = self.canvas.framing, self.canvas.framing.shape == "fit"
@@ -498,18 +584,24 @@ class ExportScreen(Screen):
 
     def _order(self) -> Order | None:
         content = self._document.content if self._document else None
+        rest = (content.level, limit_in_bytes(content.most_gb, self._seconds)) if content else ()
         if self._film is not None:
             return Order(self._film.renderer, self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour,
-                         self.graphics.isChecked())  # fmt: skip
+                         self.graphics.isChecked(), *rest)  # fmt: skip
         if self._object is None or self._sound is None:
             return None
         colours, mask, parts, face_set = self._object
         project = replace(self._sound, rgb=colours, mask=mask, parts=parts, face_set=face_set)
-        return Order(partial(Renderer, project), self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked())
+        return Order(partial(Renderer, project), self._document.media_path(content.voice), self.kind, content.quality, content.framing, self.key_colour,
+                     self.graphics.isChecked(), *rest)  # fmt: skip
 
-    def _size_key(self) -> tuple:
+    def _size_key(self, kind: str | None = None) -> tuple:
         content = self._document.content
-        return self._object_key, self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked()
+        return self._object_key, kind or self.kind, content.quality, content.framing, self.key_colour, self.graphics.isChecked(), content.level, content.most_gb
+
+    @property
+    def plan(self) -> Plan | None:
+        return self._sizes.get(self._size_key()) if self._document else None
 
     def _plan_measuring(self) -> None:
         self._stop_measuring()
@@ -528,26 +620,26 @@ class ExportScreen(Screen):
         if order is None or order.kind == "png" or self.is_exporting or not self.isVisible():
             return
         key = self._size_key()
-        if key in self._sizes:
-            return
+        if key in self._sizes:  # for the very large kind, also find out how small it could be
+            other = self._size_key("webm")
+            if order.kind != "mov" or other in self._sizes or not (self._works or {}).get("webm"):
+                return
+            key, order = other, replace(order, kind="webm")
 
-        def done(size: int) -> None:
+        def done(plan: Plan) -> None:
             self._measuring = None
-            self._sizes[key] = size
+            self._sizes[key] = plan
             self._show_size()
+            self._show_state()
+            if order.kind == "mov":
+                self._measure()
 
         def failed(message: str) -> None:
             self._measuring = None
-            self._size_text.setText(message)
+            if key == self._size_key():
+                self._size_text.setText(message)
 
-        def work(task: Task) -> int:
-            renderer = order.renderer()
-            try:
-                return estimate_size(renderer, order.kind, order.key_colour, order.graphics_card, task.cancel)
-            finally:
-                renderer.close()
-
-        self._measuring = Task(work)
+        self._measuring = Task(order.plan)
         self._measuring.done.connect(done)
         self._measuring.failed.connect(failed)
         self._measuring.start()
@@ -559,23 +651,34 @@ class ExportScreen(Screen):
     def _show_size(self) -> None:
         self.space_note.say("")
         self._free_text.setText("")
+        if self._document is not None:
+            most, long = self._document.content.most_gb, self._seconds > HOUR
+            self._most_note.setText(f"For each hour. That is at most {show_size(limit_in_bytes(most, self._seconds))} for this video." if long else "Mouse plans the video to stay below this.")
         if self._document is None or self.kind == "png":
             self._size_text.setText("One picture, usually a few MB" if self._document else "")
             return
-        size = self._sizes.get(self._size_key())
-        if size is None:
+        plan = self.plan
+        self._size_text.setFont(theme.font(24 if self.kind == "mov" and plan else 14, 700 if self.kind == "mov" and plan else 600))
+        if plan is None:
             self._size_text.setText("Working out the size…" if self._sound or self._film else "The size is shown once the face is ready.")
             return
         try:
             free = free_space(self._folder())
         except OSError:
             free = 0
-        self._size_text.setText(f"About {show_size(size)}")
-        self._free_text.setText(f"{clock(self._seconds, False)} long. {show_size(free)} free on this disk.")
-        if size + SPARE_BYTES > free:
-            other = {"mov": "WebM and green screen files are much smaller.", "webm": "Choose a lower quality or another disk.",
-                     "mp4": "Choose WebM, a lower quality or another disk."}[self.kind]  # fmt: skip
+        self._size_text.setText(f"About {show_size(plan.size)}" + (" for both files" if self.kind == "mask" else ""))
+        self._free_text.setText(f"{clock(self._seconds, False)} long. Making it takes {in_words(plan.seconds)}. {show_size(free)} free on this disk.")
+        if space_needed(plan.size, self.kind) + SPARE_BYTES > free:
+            other = "WebM and green screen files are much smaller." if self.kind == "mov" else "Choose a lower quality or another disk."
             self.space_note.say(f"There isn’t enough space for this. {other}")
+        elif self.kind == "mov":
+            self.space_note.say(self._smaller_words())
+        else:
+            self.space_note.say(remarks(plan))
+
+    def _smaller_words(self) -> str:
+        small = self._sizes.get(self._size_key("webm"))
+        return f"Transparent WebM would be about {show_size(small.size)}." if small else "Transparent WebM would be much smaller."
 
     # Making the file
 
@@ -587,15 +690,26 @@ class ExportScreen(Screen):
     def is_ready(self) -> bool:
         return not self.is_exporting and (self._film is not None or self._object is not None and self._sound is not None)
 
+    @property
+    def can_start(self) -> bool:
+        return self.is_ready and (self.kind != "mov" or self.plan is not None)  # nobody starts a huge file without knowing it
+
     def choose_file(self) -> None:
-        if not self.is_ready:
+        if not self.can_start:
             return
+        if self.kind == "mov" and self.plan.size > USUAL_LIMIT:
+            answer = self.window().ask(f"This file will be about {show_size(self.plan.size)}", self._smaller_words(),
+                                       {"webm": "Use WebM instead", "go": "Make the large file", "cancel": "Cancel"})  # fmt: skip
+            if answer == "webm":
+                self._choose(file_kind="webm")
+            if answer != "go":
+                return
         self.pause()
         self.size.finish()
         self._show_state()
-        ending = f".{self.kind}"
+        ending = FORMATS[self.kind].suffix if self.kind in FORMATS else ".png"
         name = "".join("-" if c in '<>:"/\\|?*' else c for c in self._document.name)
-        kinds = f"{KINDS[self.kind][0].split(' (')[0]} (*{ending})"
+        kinds = f"{FORMATS[self.kind].label.split(' (')[0] if self.kind in FORMATS else 'Transparent picture'} (*{ending})"
         chosen, _ = QFileDialog.getSaveFileName(self, "Export", str(self._folder() / f"{name}{ending}"), kinds)
         if not chosen:
             return
@@ -605,10 +719,13 @@ class ExportScreen(Screen):
             if target.exists() and self.window().ask(f"Replace “{target.name}”?", "A file with this name is already there.",
                                                      {"replace": "Replace it", "cancel": "Cancel"}) != "replace":  # fmt: skip
                 return
+        if self.kind == "mask" and (there := [name.name for name in names_of(target, FORMATS["mask"]) if name.exists()]):
+            if self.window().ask(f"Replace “{there[0]}”?", "A file with this name is already there.", {"replace": "Replace it", "cancel": "Cancel"}) != "replace":
+                return
         self._settings.set("videos folder", str(target.parent))
         self.export_to(target)
 
-    def export_to(self, target: Path) -> None:
+    def export_to(self, target: Path, plan: Plan | None = None) -> None:
         order = self._order()
         if order is None or self.is_exporting:
             return
@@ -619,7 +736,8 @@ class ExportScreen(Screen):
         self._is_full, self._target, self._made_now = False, target, None
         self.preview.close()
         self._came_from = self.canvas.seconds
-        seconds, expected, note = self.canvas.seconds, self._sizes.get(self._size_key()), self._document.folder / NOTE_FILE
+        self._growing, self._plan_now = None, plan or self.plan
+        seconds, known, note = self.canvas.seconds, self._plan_now, self._document.folder / NOTE_FILE
 
         def work(task: Task) -> Made:
             renderer = order.renderer()
@@ -634,6 +752,9 @@ class ExportScreen(Screen):
                 return Made(target, "")
             told = 0.0
 
+            def watch(size: int, expected: int, is_over: bool) -> None:
+                self._growing = size, expected, is_over
+
             def progress(done: int, total: int) -> None:
                 nonlocal told
                 now = time.monotonic()
@@ -644,10 +765,11 @@ class ExportScreen(Screen):
                     task.show_progress(done / total)
 
             try:
-                size = expected or estimate_size(renderer, order.kind, order.key_colour, order.graphics_card, task.cancel)
+                plan = known or plan_export(renderer, order.kind, order.level, order.limit, order.key_colour, order.graphics_card, task.cancel)
+                self._plan_now = plan
                 if target.parent.is_dir():
-                    check_space(size, target.parent)
-                return export_video(renderer, order.sound, target, order.kind, order.key_colour, progress, task.cancel, pause, order.graphics_card, note)
+                    check_space(plan.size, target.parent, order.kind)
+                return export_video(renderer, order.sound, target, order.kind, order.key_colour, progress, task.cancel, pause, order.graphics_card, note, plan, watch)
             except DiskFull:
                 self._is_full = True
                 raise
@@ -658,6 +780,7 @@ class ExportScreen(Screen):
         self._job.failed.connect(self._not_made)
         self.progress.title.setText(f"Making “{target.name}”")
         self.progress.detail.setText("Getting ready…")
+        self.progress.smaller_button.hide()
         self.progress.bar.show_part(0)
         self._show_paused()
         self._show_state()
@@ -675,7 +798,14 @@ class ExportScreen(Screen):
         if self._pause.is_set():
             return
         left = self._left.seconds()
-        self.progress.detail.setText(f"{part:.0%} done" if left is None else f"{part:.0%} done, {in_words(left)} left")
+        words = f"{part:.0%} done" if left is None else f"{part:.0%} done, {in_words(left)} left"
+        if self._growing is not None and self._growing[0]:
+            size, expected, is_over = self._growing
+            words += f". {show_size(size)} so far, about {show_size(expected)} at the end"
+            if is_over:
+                words += f": more than your {show_size(self._plan_now.limit)}"
+            self.progress.smaller_button.setVisible(is_over and self._plan_now.step < STEPS - 1)
+        self.progress.detail.setText(words)
         if part >= 1:
             self.progress.detail.setText("Finishing the file…")
 
@@ -697,6 +827,14 @@ class ExportScreen(Screen):
         button.update()
         if paused:
             self.progress.detail.setText("Paused")
+
+    def start_smaller(self) -> None:
+        """The same video again from the beginning, with the next lower quality. It never changes in the middle of a video."""
+        plan, target = self._plan_now, self._target
+        self.stop_export(wait=True)
+        lower = replace(plan, step=min(STEPS - 1, plan.step + 1), size=int(plan.size * 0.7))
+        self._sizes[self._size_key()] = lower
+        self.export_to(target, lower)
 
     def ask_to_cancel(self) -> None:
         if self.is_exporting and self.confirm_stop():
@@ -728,13 +866,24 @@ class ExportScreen(Screen):
     def _made(self, made: Made) -> None:
         self._over()
         is_picture = not made.encoder
-        words = f"“{made.path.name}” is saved."
-        if self._target is not None and made.path != self._target:
-            words = f"“{self._target.name}” is open in another app, so it is saved as “{made.path.name}”."
-        if made.path.suffix.lower() in {".mov", ".webm"}:
+        names = " and ".join(f"“{path.name}”" for path in (made.path, *made.others))
+        words = f"{names} {'are' if made.others else 'is'} saved."
+        usual = names_of(self._target, FORMATS["mask"])[0] if made.others else self._target
+        if self._target is not None and made.path != usual:
+            words = f"“{usual.name}” is open in another app, so it is saved as {names}."
+        if not is_picture:
+            words += f" {'Together they are' if made.others else 'It is'} {show_size(made.size)}."
+        if made.others:
+            words += f" {MASK_HELP}"
+        elif made.path.suffix.lower() in {".mov", ".webm"}:
             words += f" {SEE_THROUGH}"
+        plan, again = self._plan_now, []
+        if not is_picture and plan and plan.limit and made.size > plan.limit:
+            words += f" That is more than your {show_size(plan.limit)}."
+            if plan.step < STEPS - 1:
+                again = [Button("Make it again, smaller", "redo", "outline", on_click=self.start_smaller)]
         folder = Button("Show in folder", "folder", "hero", on_click=lambda: self._show_file(made.path))
-        self.canvas.show_card(Card("Your picture is ready" if is_picture else "Your video is ready", words, folder,
+        self.canvas.show_card(Card("Your picture is ready" if is_picture else "Your video is ready", words, folder, *again,
                                    Button("Close", on_click=lambda: self.canvas.show_card(None))))  # fmt: skip
         folder.setFocus()
         if not self.window().isActiveWindow():
@@ -767,7 +916,7 @@ class ExportScreen(Screen):
         self._side.setEnabled(not busy)
         self.back_button.setEnabled(not busy)
         self.save_button.setEnabled(not busy)
-        self.export_button.setEnabled(self.is_ready)
+        self.export_button.setEnabled(self.can_start)
         self.canvas.is_locked = busy
         self.canvas.show_cursor()
         self.canvas.update()

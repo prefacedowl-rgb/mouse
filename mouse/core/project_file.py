@@ -7,7 +7,8 @@ step then runs for them. Version 3 added four-corner tilt, opacity, and parts
 from different face sets. Version 4 added corrected mouth shapes.
 Version 5 added the choices for the video. Version 6 added real faces and
 videos of the user, and took away ears: older projects open without them.
-Version 7 added 3D objects.
+Version 7 added 3D objects. Version 8 added small kinds of video and the
+largest size allowed.
 """
 
 import json
@@ -28,11 +29,11 @@ from mouse.core.document import FILE_NAME, OBJECT_TYPES, PHOTO_TYPES, VIDEO_TYPE
 from mouse.core.errors import MouseError
 from mouse.core.placing import can_be_drawn
 from mouse.core.project import QUALITIES, SHAPE_RATIOS, Framing, Part, RealFace, object_box
-from mouse.export.formats import FORMATS
+from mouse.export.formats import FORMATS, LEVELS
 from mouse.export.key_colour import KEY_COLOURS
 from mouse.lipsync.timeline import MouthFix
 
-VERSION = 7
+VERSION = 8
 SUFFIX = ".mouse"
 MASKS = {"automatic": "cutout-automatic.png", "painted": "cutout-painted.png"}
 JSON_LIMIT, PICTURE_LIMIT = 50_000_000, 500_000_000
@@ -42,6 +43,7 @@ MOST_PARTS = 1000
 LONGEST_SCRIPT = 200_000  # letters: more than two hours of speech
 ZOOMS, MOST_SHIFT = (0.1, 3.0), 0.5  # the middle of the object stays inside the frame
 MOST_LATER = 500  # milliseconds
+MOST_GB = (0.05, 1000.0)
 REAL_NUMBERS = ("size", "eyes", "mouth", "nose", "match", "softness", "brightness", "strength")
 MOST_MOODS, MOST_FIXES = 20_000, 500_000
 
@@ -65,7 +67,7 @@ def content_to_json(content: Content) -> dict:
         "mouth_fixes": [[fix.start, fix.end, fix.shape] for fix in content.mouth_fixes],
         "sliders": {name: getattr(content, name) for name in SLIDERS},
         "seed": content.seed,
-        "video": {"kind": content.file_kind, "quality": content.quality, "key_colour": content.key_colour, **asdict(content.framing)},
+        "video": {"kind": content.file_kind, "quality": content.quality, "level": content.level, "most_gb": content.most_gb, "key_colour": content.key_colour, **asdict(content.framing)},
     }
 
 
@@ -80,6 +82,7 @@ def content_from_json(data: dict) -> Content:
     if len(front) != 2:
         raise _Wrong("front")
     style = _one_of(data, "style", ("real", "drawn"), "drawn")  # files from before version 6 don't say
+    kind = _one_of(video, "kind", (*FORMATS, "png"), "mp4")
     return Content(
         photo=_media(data.get("photo"), "photo", OBJECT_TYPES if style == "real" else PHOTO_TYPES),
         front=tuple(_number({"front": value}, "front", -180, 180, 0) for value in front),
@@ -94,8 +97,10 @@ def content_from_json(data: dict) -> Content:
         moods=_moods(_get(data, "moods", list, [])),
         mouth_fixes=_fixes(_get(data, "mouth_fixes", list, [])),
         seed=seed,
-        file_kind=_one_of(video, "kind", (*FORMATS, "png"), "mov"),
+        file_kind="mp4" if kind == "mov" else kind,  # the very large kind is never chosen from the start
         quality=_one_of(video, "quality", QUALITIES, "1080p"),
+        level=_one_of(video, "level", LEVELS, "balanced"),
+        most_gb=_number(video, "most_gb", *MOST_GB, 10),
         key_colour=_one_of(video, "key_colour", ("auto", *KEY_COLOURS), "auto"),
         framing=Framing(_one_of(video, "shape", SHAPE_RATIOS, "fit"), _number(video, "zoom", *ZOOMS, 1),
                         _number(video, "shift_x", -MOST_SHIFT, MOST_SHIFT, 0), _number(video, "shift_y", -MOST_SHIFT, MOST_SHIFT, 0)),

@@ -65,8 +65,10 @@ class Content:
     bounce: float = 0.5
     seed: int = 1
     # The video
-    file_kind: str = "mov"  # a key of FORMATS, or png
-    quality: str = "1080p"
+    file_kind: str = "mp4"  # a key of FORMATS, or png
+    quality: str = "1080p"  # how many pixels
+    level: str = "balanced"  # how good they look: a key of LEVELS
+    most_gb: float = 10.0  # the biggest file allowed; for videos longer than an hour, for each hour
     key_colour: str = "auto"  # auto is the one least like the object
     framing: Framing = Framing()
 

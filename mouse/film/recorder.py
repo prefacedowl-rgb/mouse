@@ -80,7 +80,7 @@ class _Writer:
         kind = FORMATS["mp4"]
         self._size = width, height
         self._process = start([program("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{width}x{height}", "-r", GRID, "-i", "pipe:0",
-                               "-vf", "setparams=colorspace=smpte170m:range=tv", *video_options(kind, working_encoders(kind, True)[0], width, height, GRID),
+                               "-vf", "setparams=colorspace=smpte170m:range=tv", *video_options(working_encoders(kind, True)[0], width, height, GRID, step=0),
                                self._target.absolute()], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)  # fmt: skip
         self._errors = ErrorReader(self._process)
 

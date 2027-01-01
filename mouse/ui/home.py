@@ -127,6 +127,7 @@ class Recovery(QWidget):
 
 class Home(Stage):
     new = Signal()
+    smaller = Signal()
     live = Signal()
     open_file = Signal()
     open_recent = Signal(Path)
@@ -166,6 +167,8 @@ class Home(Stage):
         start.addWidget(self.new_button)
         start.addWidget(self.live_button)
         start.addWidget(self.open_button)
+        self.smaller_button = Button("Make a video smaller…", kind="outline", on_click=self.smaller.emit)
+        start.addWidget(self.smaller_button)
         start.addStretch()
         self._column.addLayout(start)
         self.recovery, self.note = Recovery(), Note()

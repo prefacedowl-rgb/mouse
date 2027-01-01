@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 import zipfile
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -20,9 +21,12 @@ from mouse.animation.moods import MoodSpan
 from mouse.core.errors import MouseError
 from mouse.core.paths import data_folder
 from mouse.core.project import Framing
+from mouse.core.project_file import open_project
 from mouse.export import exporter
+from mouse.render.renderer import Renderer
 from mouse.ui import export as export_module
 from mouse.ui import moods as moods_module
+from mouse.ui.smaller import Smaller
 from mouse.ui.widgets import Choice
 
 LEFT, NONE = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
@@ -68,13 +72,21 @@ def drag(canvas, start, end, modifier=NONE):
     QTest.mouseRelease(canvas, LEFT, modifier, end)
 
 
-@pytest.mark.parametrize("kind", ["mov", "webm", "mp4", "png"])
+@pytest.mark.parametrize("kind", ["mov", "webm", "mp4", "mask", "png"])
 def test_making_each_kind(window, screen, kind, tmp_path, monkeypatch):
-    target = tmp_path / f"मेरा hrnek.{kind}"
+    ending = "mp4" if kind == "mask" else kind
+    target = tmp_path / f"मेरा hrnek.{ending}"
     asked = save_as(monkeypatch, target.with_suffix(""))  # the ending is added
     screen.kinds.option(kind).click()
+    if kind == "mov":  # never without knowing how large it will be
+        assert not screen.export_button.isEnabled()
+        size_known(screen)
     export(screen)
-    assert asked[0][2].endswith(f"můj hrnek कप.{kind}") and f"*.{kind}" in asked[0][3]
+    assert asked[0][2].endswith(f"můj hrnek कप.{ending}") and f"*.{ending}" in asked[0][3]
+    if kind == "mask":
+        words = " ".join(label.text() for label in screen.canvas.card.findChildren(QWidget) if hasattr(label, "text"))
+        assert "Track Matte Key" in words and (tmp_path / "मेरा hrnek_mask.mp4").is_file()
+        target = tmp_path / "मेरा hrnek_color.mp4"
     title = "Your picture is ready" if kind == "png" else "Your video is ready"
     assert screen.canvas.card.title == title and target.is_file()
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".part")] and not (window.document.folder / "export.txt").exists()
@@ -116,7 +128,7 @@ def test_the_video_is_what_the_screen_shows(screen, tmp_path, monkeypatch):
 
 def test_choices_are_kept_in_the_project(window, screen, tmp_path):
     assert screen.key_colour != "green" and "least like" in screen._colour_note.text()  # the object has green around it, and is orange
-    assert screen.kinds.value == "mov" and screen._place_part.isHidden() and screen._screen_part.isHidden()
+    assert screen.kinds.value == "mp4" and screen.levels.value == "balanced" and screen.most.value() == 10 and screen._place_part.isHidden()
     screen.kinds.option("mp4").click()
     screen.shapes.option("16:9").click()
     screen.colours.option("green").click()
@@ -163,15 +175,18 @@ def test_placing_with_the_mouse(window, screen):
 
 
 def test_the_size_and_a_full_disk(screen, tmp_path, monkeypatch):
+    screen.advanced_button.click()
+    screen.kinds.option("mov").click()
     size_known(screen)
-    assert screen._size_text.text().startswith("About") and "free on this disk" in screen._free_text.text() and not screen.space_note.message
+    assert screen._size_text.text().startswith("About") and "free on this disk" in screen._free_text.text() and "WebM would be" in screen.space_note.message
     monkeypatch.setattr(export_module, "free_space", lambda where: 150_000_000)
     monkeypatch.setattr(exporter, "free_space", lambda where: 150_000_000)
     screen._show_size()
     assert "WebM and green screen files are much smaller" in screen.space_note.message
     save_as(monkeypatch, tmp_path / "a.mov")
     export(screen)
-    assert screen.canvas.card.title == "There isn’t enough disk space" and not list(tmp_path.glob("*.mov"))
+    assert screen.canvas.card.title == "There isn’t enough disk space", screen.canvas.card.title
+    assert not list(tmp_path.glob("*.mov"))
     next(b for b in screen.canvas.card.findChildren(QWidget) if b.accessibleName() == "Use WebM instead").click()
     assert screen.kinds.value == "webm" and screen.canvas.card is None
 
@@ -180,6 +195,7 @@ def test_the_size_and_a_full_disk(screen, tmp_path, monkeypatch):
 def slow(monkeypatch):
     """An export that waits in the middle until the test lets it go on."""
     gate = threading.Event()
+    gate.set()  # until the size is known, which needs pictures as well
     really = exporter.video_frame
 
     def frame(renderer, seconds, kind, key):
@@ -195,7 +211,8 @@ def slow(monkeypatch):
 def test_pausing_and_cancelling(window, screen, tmp_path, monkeypatch, slow):
     save_as(monkeypatch, tmp_path / "a.mp4")
     screen.kinds.option("mp4").click()
-    screen._sizes[screen._size_key()] = 1000
+    size_known(screen)
+    slow.clear()
     screen.start_at(0.7)
     screen.export_button.click()
     assert screen.is_exporting and screen._bottom.currentWidget() is screen.progress
@@ -221,8 +238,9 @@ def test_pausing_and_cancelling(window, screen, tmp_path, monkeypatch, slow):
 
 
 def test_quitting_while_exporting_asks_first(window, screen, tmp_path, monkeypatch, slow):
-    save_as(monkeypatch, tmp_path / "a.mov")
-    screen._sizes[screen._size_key()] = 1000
+    save_as(monkeypatch, tmp_path / "a.mp4")
+    size_known(screen)
+    slow.clear()
     screen.export_button.click()
     until(lambda: screen.progress.bar._part > 0)
     asked = answers(monkeypatch, "keep", "stop", "drop")
@@ -231,7 +249,7 @@ def test_quitting_while_exporting_asks_first(window, screen, tmp_path, monkeypat
     threading.Timer(0.3, slow.set).start()
     window.close_project()
     assert window.document is None and asked[:2] == ["Stop making this video?"] * 2 and asked[2].startswith("Save")
-    assert not list(tmp_path.glob("*.mov")) and not list(tmp_path.glob(".*.part")) and not any(data_folder("unsaved").iterdir())
+    assert not list(tmp_path.glob("*.mp4")) and not list(tmp_path.glob(".*.part")) and not any(data_folder("unsaved").iterdir())
 
 
 def test_a_failed_export_can_be_tried_again(screen, tmp_path, monkeypatch):
@@ -247,7 +265,7 @@ def test_a_failed_export_can_be_tried_again(screen, tmp_path, monkeypatch):
 
 def test_an_unexpected_problem_is_said_plainly(screen, tmp_path, monkeypatch):
     save_as(monkeypatch, tmp_path / "a.mp4")
-    screen._sizes[screen._size_key()] = 1000
+    size_known(screen)
     monkeypatch.setattr(export_module, "export_video", lambda *a: 1 / 0)
     export(screen)
     words = " ".join(label.text() for label in screen.canvas.card.findChildren(QWidget) if hasattr(label, "text"))
@@ -255,8 +273,9 @@ def test_an_unexpected_problem_is_said_plainly(screen, tmp_path, monkeypatch):
 
 
 def test_kinds_this_computer_cannot_make(window, screen):
+    screen.show_working({"mov": [], "webm": ["libvpx-vp9"], "mp4": [], "hevc": []})
+    assert not screen.kinds.option("mov").isEnabled() and screen.kinds.value == "webm" and screen.kinds.option("hevc").isHidden()
     screen.show_working({"mov": [], "webm": ["libvpx-vp9"], "mp4": ["h264_mf"]})
-    assert not screen.kinds.option("mov").isEnabled() and screen.kinds.value == "webm"
     assert "can’t make" in screen.kinds.option("mov").accessibleDescription()
     screen.kinds.option("mp4").click()
     assert screen.graphics.isHidden()  # there is none to use
@@ -312,7 +331,8 @@ def test_an_unfinished_video_from_a_crash_is_removed(window, tmp_path):
     left_over.write_bytes(b"half")
     (folder / "export.txt").write_text(str(left_over), encoding="utf-8")
     window._offer_recovery()
-    assert not left_over.exists() and not folder.exists()
+    until(lambda: not left_over.exists())
+    assert not folder.exists() and not list(data_folder("unsaved").iterdir())
 
 
 def test_an_old_project_is_cut_out_and_keeps_its_face(window, files, tmp_path, monkeypatch):
@@ -345,10 +365,96 @@ def test_an_old_project_is_cut_out_and_keeps_its_face(window, files, tmp_path, m
     until(lambda: window.export.is_ready)
     content = window.document.content
     assert content.parts == parts and content.moods == moods and isinstance(content.moods[0], MoodSpan)
-    assert content.framing == Framing() and content.file_kind == "mov"
-    save_as(monkeypatch, tmp_path / "old.mov")
+    assert content.framing == Framing() and content.file_kind == "mp4"
+    save_as(monkeypatch, tmp_path / "old.mp4")
     export(window.export)
-    assert (tmp_path / "old.mov").is_file()
+    assert (tmp_path / "old.mp4").is_file()
+
+
+def test_the_very_large_kind_is_tucked_away_and_asked_about(window, screen, tmp_path, monkeypatch):
+    option = screen.kinds.option("mov")
+    assert option.isHidden()
+    screen.advanced_button.click()
+    assert not option.isHidden()
+    option.click()
+    size_known(screen)
+    until(lambda: screen._size_key("webm") in screen._sizes)
+    assert "Transparent WebM would be about" in screen.space_note.message and screen._video_part.isHidden()
+    key = screen._size_key()
+    screen._sizes[key] = replace(screen._sizes[key], size=128_000_000_000)
+    asked = answers(monkeypatch, "cancel", "webm")
+    screen.export_button.click()
+    screen.export_button.click()
+    assert asked == ["This file will be about 128 GB"] * 2 or asked == ["This file will be about 128.0 GB"] * 2
+    assert not screen.is_exporting and screen.kinds.value == "webm"
+    window.document.update(file_kind="mov")
+    window._save_to(tmp_path / "a.mouse", lambda: None)
+    until(lambda: window._busy is None)
+    assert open_project(tmp_path / "a.mouse", tmp_path / "again").content.file_kind == "mp4"  # never chosen from the start
+
+
+def test_the_limit(window, screen):
+    size_known(screen)
+    usual = screen.plan
+    assert not screen.space_note.message and "Making it takes" in screen._free_text.text()
+    screen.levels.option("high").click()
+    size_known(screen)
+    assert screen.plan.size > usual.size
+    screen.most.setValue(0.05)
+    assert window.document.content.most_gb == 0.05 and window.document.content.level == "high"
+    size_known(screen)
+    tight = replace(screen.plan, limit=10_000_000, step=4, sensible=40_000_000)
+    screen._sizes[screen._size_key()] = tight
+    screen._show_size()
+    assert "too small for a good picture" in screen.space_note.message and "0.042 GB" in screen.space_note.message
+    screen._sizes[screen._size_key()] = replace(tight, step=1)
+    screen._show_size()
+    assert "a little less sharp" in screen.space_note.message
+    screen._seconds = 9000
+    screen.most.setValue(10)
+    assert "For each hour" in screen._most_note.text() and "25" in screen._most_note.text()
+
+
+def test_starting_again_smaller(window, screen, tmp_path, monkeypatch, slow):
+    size_known(screen)
+    slow.clear()
+    save_as(monkeypatch, tmp_path / "a.mp4")
+    screen.export_button.click()
+    until(lambda: screen.progress.bar._part > 0)
+    assert screen.progress.smaller_button.isHidden()
+    step = screen._plan_now.step
+    screen._growing = 6_000_000_000, 12_000_000_000, True
+    screen._show_progress(0.5)
+    assert not screen.progress.smaller_button.isHidden() and "12.0 GB at the end: more than your 10.0 GB" in screen.progress.detail.text()
+    slow.set()
+    screen.progress.smaller_button.click()
+    assert screen.is_exporting and screen._plan_now.step == step + 1
+    until(lambda: not screen.is_exporting, 30)
+    assert (tmp_path / "a.mp4").is_file() and not list(tmp_path.glob(".*.part"))
+
+
+def test_making_an_existing_video_smaller(window, files, tmp_path, monkeypatch, project, beeps):
+    big = tmp_path / "big.mov"
+    exporter.export_video(Renderer(project, 360), beeps, big, "mov")
+    before = big.read_bytes()
+    dialog = Smaller(window, window.settings, big)
+    dialog.show()
+    until(lambda: dialog.plan is not None)
+    assert dialog.kinds.value == "webm" and "instead of" in dialog.result.text()
+    monkeypatch.setattr("mouse.ui.smaller.QFileDialog.getSaveFileName", lambda *a: (str(tmp_path / "small.webm"), ""))
+    dialog.start_button.click()
+    until(lambda: dialog.made is not None or dialog._job is None, 30)
+    assert dialog.made and dialog.result.text().startswith("Before") and big.read_bytes() == before, dialog.note.message
+    assert (tmp_path / "small.webm").stat().st_size == dialog.made.size < len(before)
+    assert not list(data_folder("unsaved").glob("smaller-*"))
+    wanted = [w for w in dialog.findChildren(QWidget) if w.focusPolicy() & Qt.FocusPolicy.TabFocus]
+    assert all(w.accessibleName() for w in wanted if not w.objectName().startswith("qt_"))
+    dialog.reject()
+    (tmp_path / "bad.mov").write_bytes(b"nothing")
+    dialog = Smaller(window, window.settings, tmp_path / "bad.mov")
+    until(lambda: dialog.note.message)
+    assert "can’t read" in dialog.note.message and not dialog.start_button.isEnabled()
+    dialog.reject()
 
 
 def test_everything_has_a_name_and_the_keyboard_reaches_it(window, screen):

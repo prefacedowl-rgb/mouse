@@ -2,6 +2,7 @@
 
 import copy
 import logging
+import os
 import shutil
 import sys
 import uuid
@@ -21,7 +22,7 @@ from mouse.core.paths import data_folder
 from mouse.core.project_file import SUFFIX, make_thumbnail, open_project, save_project
 from mouse.cutout.edges import clean_edge_colours
 from mouse.cutout.mask import adjust_edges
-from mouse.export.exporter import clear_unfinished
+from mouse.export.exporter import rescue
 from mouse.export.formats import what_works
 from mouse.ui import theme
 from mouse.ui.add_photo import AddPhoto
@@ -38,6 +39,7 @@ from mouse.ui.mouth_set import MouthSetScreen
 from mouse.ui.opening import Opening
 from mouse.ui.preferences import Preferences
 from mouse.ui.real_face import RealFaceScreen
+from mouse.ui.smaller import Smaller
 from mouse.ui.widgets import Bar, FocusRing, Question, text
 
 log = logging.getLogger(__name__)
@@ -131,6 +133,7 @@ class Window(QWidget):
         size = settings.get("window", list, [])
         self.resize(QSize(*size) if len(size) == 2 and all(isinstance(n, int) and n > 0 for n in size) else QSize(1440, 900))
         self._fit_on_screen()
+        self._rescuing: set[Task] = set()
         self._offer_recovery()
         self.show_home()
         self._checking = Task(lambda task: what_works())  # which kinds of video this computer can really make
@@ -154,6 +157,7 @@ class Window(QWidget):
         home.dropped.connect(self._dropped_on_home)
         home.open_file.connect(self.choose_project)
         home.open_recent.connect(self.open_project)
+        home.smaller.connect(self.make_smaller)
         home.find_missing.connect(self.find_missing)
         home.remove_recent.connect(self._forget)
         home.help.connect(self._show_help)
@@ -499,6 +503,13 @@ class Window(QWidget):
         if path:
             self.open_project(path)
 
+    def make_smaller(self) -> None:
+        path = self._pick_file("Choose a video that Mouse exported", "Videos from Mouse (*.mov *.webm)", "videos")
+        if path and not self._busy:
+            dialog = Smaller(self, self.settings, path, self.export.works)
+            dialog.exec()
+            dialog.deleteLater()
+
     def open_project(self, path: Path) -> None:
         if self._busy:
             return
@@ -628,13 +639,30 @@ class Window(QWidget):
             if not lock.tryLock(0):
                 continue  # open in another window
             lock.unlock()
-            clear_unfinished(folder / NOTE_FILE)
+            if (folder / NOTE_FILE).is_file():
+                note = folder.with_name(f"{folder.name}.txt")
+                os.replace(folder / NOTE_FILE, note)
+                self._rescue(note)
             document = Document.recover(folder)
             if document is None:
                 shutil.rmtree(folder, ignore_errors=True)
             else:
                 self.home.recovery.offer(folder, document.name)
                 return
+
+    def _rescue(self, note: Path) -> None:
+        """An export was cut off. Keep as much of the video as can be played; putting it together can take a while."""
+
+        def done(saved: list[Path]) -> None:
+            self._rescuing.discard(task)
+            if saved:
+                names = " and ".join(f"“{path.name}”" for path in saved)
+                self.home.note.say(f"Mouse stopped while it was making a video. What was done is saved as {names}, in the same folder.")
+
+        task = Task(lambda task: rescue(note))
+        self._rescuing.add(task)
+        task.done.connect(done)
+        task.start()
 
     def _recover(self, folder: Path) -> None:
         document = Document.recover(folder)

@@ -44,10 +44,10 @@ class Preferences(QDialog):
         folder.addLayout(row)
         column.addLayout(folder)
 
-        self.qualities = Choices({key: Choice(QUALITY_NAMES[key]) for key in QUALITIES}, "Quality for new projects")
+        self.qualities = Choices({key: Choice(QUALITY_NAMES[key]) for key in QUALITIES}, "Resolution for new projects")
         self.qualities.pick(settings.quality)
         self.qualities.picked.connect(lambda quality: settings.set("quality", quality))
-        column.addLayout(_group("Quality for new projects", self.qualities))
+        column.addLayout(_group("Resolution for new projects", self.qualities))
 
         self.graphics = Tick("Use the graphics card for green screen videos (faster)")
         self.graphics.setChecked(settings.graphics_card)

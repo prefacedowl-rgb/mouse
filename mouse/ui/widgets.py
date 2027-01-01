@@ -3,9 +3,9 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QValidator
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QSlider,
+    QAbstractButton, QApplication, QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QSlider,
     QVBoxLayout, QWidget,
 )  # fmt: skip
 
@@ -585,6 +585,52 @@ class Picker(QComboBox):
         painter = QPainter(self)
         painter.setRenderHint(HINT)
         draw_icon(painter, "down", QRectF(self.width() - 28, self.height() / 2 - 8, 16, 16), theme.now().ink)
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+
+
+class Amount(QDoubleSpinBox):
+    """A number to type, or to change with the arrow keys."""
+
+    settled = Signal(float)
+
+    def __init__(self, name: str, lowest: float, highest: float, unit: str):
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setRange(lowest, highest)
+        self.setDecimals(2)
+        self.setSuffix(f" {unit}")
+        self.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        self.setKeyboardTracking(False)
+        self.lineEdit().setAccessibleName(name)
+        self.lineEdit().setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # the tab key stops at the box itself
+        self.valueChanged.connect(self.settled)
+
+    def textFromValue(self, value: float) -> str:
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+
+    def valueFromText(self, text: str) -> float:
+        return float(text.removesuffix(self.suffix()).strip().replace(",", ".") or self.minimum())
+
+    def validate(self, text: str, at: int):
+        words = text.removesuffix(self.suffix()).strip()
+        if words in {"", ".", ","}:
+            return QValidator.State.Intermediate, text, at
+        try:
+            value = float(words.replace(",", "."))
+        except ValueError:
+            return QValidator.State.Invalid, text, at
+        if not self.minimum() <= value <= self.maximum():
+            return (QValidator.State.Intermediate if value < self.minimum() else QValidator.State.Invalid), text, at
+        return QValidator.State.Acceptable, text, at
+
+    def show_value(self, value: float) -> None:
+        """Without telling anyone."""
+        if abs(value - self.value()) > 1e-6:
+            self.blockSignals(True)
+            self.setValue(value)
+            self.blockSignals(False)
 
     def wheelEvent(self, event) -> None:
         event.ignore()

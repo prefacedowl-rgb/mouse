@@ -122,6 +122,7 @@ def _style(t: Theme) -> str:
     QComboBox::down-arrow {{ image: none; }}
     QComboBox QAbstractItemView {{ background: {t.panel}; border: 1px solid {t.line}; padding: 4px; outline: 0; }}
     QComboBox QAbstractItemView::item {{ min-height: 32px; padding: 0 6px; }}
+    QDoubleSpinBox {{ height: 40px; padding: 0 10px; border: 1px solid {t.track}; border-radius: 10px; background: {t.panel}; }}
     QMenu {{ background: {t.panel}; border: 1px solid {t.line}; padding: 5px; }}
     QMenu::item {{ padding: 7px 18px; border-radius: 6px; }}
     QMenu::item:selected {{ background: {t.field}; }}

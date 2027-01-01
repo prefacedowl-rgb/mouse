@@ -1,17 +1,16 @@
 """Streams drawn frames to FFmpeg one at a time, so memory use never grows."""
 
+import json
 import logging
-import math
 import os
 import queue
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -22,9 +21,9 @@ from mouse.core.awake import stay_awake
 from mouse.core.errors import Cancelled, MouseError
 from mouse.core.paths import program
 from mouse.core.process import ErrorReader, start, stop
-from mouse.export.formats import FORMATS, TO_YUV, VideoFormat, video_options, working_encoders
+from mouse.export.formats import FORMATS, STEPS, TO_YUV, VideoFormat, video_options, working_encoders
 from mouse.export.key_colour import KEY_COLOURS
-from mouse.render.renderer import Renderer
+from mouse.export.plan import CannotMeasure, Plan, plan_export
 
 log = logging.getLogger(__name__)
 FPS = 30
@@ -33,8 +32,12 @@ LAST_BYTES = 100_000_000  # an export stops here, so that it never fills the dis
 UNFINISHED = re.compile(r"\..+-[0-9a-f]{8}\.part")
 
 
-class _EncoderFailed(Exception):
+class EncoderFailed(Exception):
     pass
+
+
+class TooBig(Exception):
+    """The video is on its way to become bigger than allowed. It has to start again with a lower quality."""
 
 
 class DiskFull(MouseError):
@@ -43,21 +46,32 @@ class DiskFull(MouseError):
 
 @dataclass(frozen=True)
 class Made:
-    path: Path
+    path: Path  # of the only file, or of the one with the colours
     encoder: str
+    size: int = 0  # of all files
+    others: tuple[Path, ...] = ()  # the mask
 
 
 def show_size(size: float) -> str:
     return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, size / 1e6):.0f} MB"
 
 
-def check_space(expected: int, folder: Path) -> None:
-    free = free_space(folder)
+def space_needed(size: int, kind_key: str) -> int:
+    """While it is finished, an MP4 is there twice for a moment; of two files, only one at a time."""
+    kind = FORMATS.get(kind_key)
+    if kind is None or not kind.finish:
+        return size
+    return int(size * (2 if len(kind.parts) == 1 else 1.8))
+
+
+def check_space(expected: int, folder: Path, kind_key: str = "") -> None:
+    free, expected = free_space(folder), space_needed(expected, kind_key)
     if expected + SPARE_BYTES > free:
-        raise DiskFull(f"This video needs about {show_size(expected)}, and this disk has {show_size(free)} free.")
+        also = " while it is being made" if expected and FORMATS.get(kind_key) and FORMATS[kind_key].finish else ""
+        raise DiskFull(f"This video needs about {show_size(expected)}{also}, and this disk has {show_size(free)} free.")
 
 
-def frame_count(renderer: Renderer, fps: int = FPS) -> int:
+def frame_count(renderer, fps: int = FPS) -> int:
     length, rate = renderer.length
     return max(1, -(-length * fps // rate))  # rounded up, in whole numbers
 
@@ -79,7 +93,7 @@ def spread_edge_colours(premultiplied: np.ndarray, straight: np.ndarray) -> np.n
     return cv2.copyTo(nearby, empty, straight)
 
 
-def video_frame(renderer: Renderer, seconds: float, kind: VideoFormat, key: str) -> np.ndarray:
+def video_frame(renderer, seconds: float, kind: VideoFormat, key: str) -> np.ndarray:
     if kind.transparent:
         premultiplied = renderer.premultiplied(seconds)
         return spread_edge_colours(premultiplied, renderer.read_straight())
@@ -87,44 +101,129 @@ def video_frame(renderer: Renderer, seconds: float, kind: VideoFormat, key: str)
 
 
 def export_video(
-    renderer: Renderer,
+    renderer,
     audio: Path,
     target: Path,
-    format_key: str = "mov",
+    format_key: str = "mp4",
     key_colour: str = "green",
     progress: Callable[[int, int], None] = lambda done, total: None,
     cancel: threading.Event | None = None,
     pause: threading.Event | None = None,
     graphics_card: bool = True,
     note: Path | None = None,
+    plan: Plan | None = None,
+    watch: Callable[[int, int, bool], None] = lambda size, expected, is_over: None,
+    may_restart: bool = False,
 ) -> Made:
     """Save the video. The file only appears once it is complete.
 
-    `note` is a small file that remembers where the unfinished video is, so that
-    clear_unfinished() can remove it if the computer is switched off meanwhile.
+    `plan` says how to encode it; without one, it is made here with the usual limit. `watch` is told the size so far, the
+    size expected at the end, and whether that is over the limit. With `may_restart`, a video that would become too big starts again with a lower quality.
+    `note` is a small file that remembers where the unfinished video is, for `rescue`, if the computer stops meanwhile.
     """
     kind = FORMATS[format_key]
     cancel, pause = cancel or threading.Event(), pause or threading.Event()
     encoders = working_encoders(kind, graphics_card)
-    unfinished = _claim(target)
+    if plan and plan.encoder in encoders:
+        encoders = encoders[encoders.index(plan.encoder) :]
+    unfinished = [_claim(name) for name in names_of(target, kind)]
     problem: Exception | None = None
     try:
         if note:
-            note.write_text(str(unfinished), encoding="utf-8")
+            note.write_text(json.dumps({"files": [str(path) for path in unfinished], "target": str(target), "kind": format_key}), encoding="utf-8")
         with stay_awake():
             for encoder in encoders:
                 try:
-                    _encode(renderer, audio, unfinished, kind, encoder, key_colour, range(frame_count(renderer)), progress, cancel, pause)
-                    return Made(_finish(unfinished, target), encoder)
-                except _EncoderFailed as error:
+                    now = plan if plan and plan.encoder == encoder else plan_export(renderer, format_key, key_colour=key_colour, cancel=cancel, encoder=encoder,
+                                                                                    limit=plan and plan.limit, lowest=plan.step if plan else 1)  # fmt: skip
+                    while True:
+                        try:
+                            watcher = _Watcher(unfinished, now, watch, may_restart)
+                            frames = range(frame_count(renderer))
+                            encode(renderer, audio, unfinished, kind, encoder, key_colour, frames, progress, cancel, pause, now.step, now.caps, watcher.look)
+                            break
+                        except TooBig:
+                            now = replace(now, step=now.step + 1)
+                            log.warning("too big, starting again with step %d", now.step)
+                    unfinished = [_wrap_up(path, kind, cancel, frame_count(renderer) / FPS) for path in unfinished]
+                    made = _finish(unfinished, target, kind)
+                    return Made(made[0], encoder, sum(path.stat().st_size for path in made), tuple(made[1:]))
+                except (EncoderFailed, CannotMeasure) as error:
                     _check_folder(target.parent)
                     log.warning("%s failed: %s", encoder, error)
                     problem = error  # try the next encoder
         raise MouseError("The video could not be made. Try again, or choose another format.") from problem
     finally:
-        _remove(unfinished)
+        for path in unfinished:
+            _remove(path)
         if note:
             _remove(note)
+
+
+def names_of(target: Path, kind: VideoFormat) -> list[Path]:
+    """The files a video becomes: one, or one with the colours and one with the mask."""
+    stem = target.stem
+    for part in kind.parts:
+        if part and stem.endswith(part):
+            stem = stem[: -len(part)]
+    return [target.with_name(f"{stem}{part}{target.suffix}") for part in kind.parts]
+
+
+class _Watcher:
+    """Looks at the growing files, once for every second of video."""
+
+    LATE = 75  # pictures that the encoder can still be holding back
+    SURE = 20 * FPS  # before that, the first seconds say too little
+
+    def __init__(self, files: list[Path], plan: Plan, tell: Callable[[int, int, bool], None], may_restart: bool):
+        self._files, self._plan, self._tell, self._may_restart = files, plan, tell, may_restart
+
+    def look(self, done: int, total: int) -> None:
+        size = sum(path.stat().st_size for path in self._files if path.exists())
+        expected = self._plan.size
+        if done >= self.SURE:
+            expected = int(size * total / (done - self.LATE)) if done < total else size
+        is_over = bool(self._plan.limit) and done >= self.SURE and done >= total * 0.1 and size * total / done > self._plan.limit
+        self._tell(size, expected, is_over)
+        if self._may_restart and is_over and self._plan.step < STEPS - 1:
+            raise TooBig
+
+
+def _wrap_up(path: Path, kind: VideoFormat, cancel: threading.Event | None = None, seconds: float | None = None) -> Path:
+    """Put the pieces together to an ordinary file, without encoding again. If that fails, the pieces play as well."""
+    if not kind.finish:
+        return path
+    whole = _second(path)
+    length = ["-t", f"{seconds:.3f}"] if seconds else []
+    process = start([program("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", path.absolute(), *length, "-map", "0", "-c", "copy", *kind.finish, whole.absolute()],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)  # fmt: skip
+    errors = ErrorReader(process)
+    try:
+        while True:
+            try:
+                process.wait(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled from None
+        if process.returncode == 0 and whole.stat().st_size > 0:
+            _remove(path)
+            return whole
+        log.warning("putting the pieces together failed: %s", errors.text())
+    except OSError:
+        log.exception("putting the pieces together")
+    except BaseException:
+        stop(process)
+        _remove(whole)
+        raise
+    _remove(whole)
+    return path
+
+
+def _second(path: Path) -> Path:
+    """The name of the file the pieces are put together in, which `rescue` can find again."""
+    begin, number = path.stem[:-8], int(path.stem[-8:], 16)
+    return path.with_name(f"{begin}{number ^ 1:08x}.part")
 
 
 def _claim(target: Path) -> Path:
@@ -153,16 +252,22 @@ def _check_folder(folder: Path) -> None:
         raise DiskFull("The disk became full, so the video was stopped. Free some space, or choose a smaller kind of file.")
 
 
-def _finish(unfinished: Path, target: Path) -> Path:
+def _finish(unfinished: list[Path], target: Path, kind: VideoFormat) -> list[Path]:
     """Give the video its name. If an older one can't be replaced, because it is open somewhere, use a new name instead."""
-    names = [target, *(target.with_name(f"{target.stem} ({i}){target.suffix}") for i in range(2, 100))]
-    for name in names:
-        if name != target and name.exists():
+    usual = names_of(target, kind)
+    for number in range(1, 100):
+        names = usual if number == 1 else names_of(target.with_name(f"{target.stem} ({number}){target.suffix}"), kind)
+        if number > 1 and any(name.exists() for name in names):
             continue
+        moved: list[tuple[Path, Path]] = []
         try:
-            os.replace(unfinished, name)
-            return name
+            for source, name in zip(unfinished, names):
+                os.replace(source, name)
+                moved.append((source, name))
+            return names
         except OSError as error:
+            for source, name in moved:  # both files of a pair get the same name
+                os.replace(name, source)
             _check_folder(target.parent)
             problem = error
     raise MouseError(f"“{target.name}” could not be saved. Choose another folder.") from problem
@@ -175,18 +280,54 @@ def _remove(path: Path) -> None:
         log.warning("could not remove %s", path)
 
 
-def clear_unfinished(note: Path) -> None:
-    """Remove the unfinished video of an export that was cut off, for example by a power cut."""
+def rescue(note: Path) -> list[Path]:
+    """After an export that was cut off, for example by a power cut: keep what was finished of the video, if it can be played.
+
+    Gives the saved files. ProRes can't be read until it is complete, so that is only removed.
+    """
     try:
-        unfinished = Path(note.read_text(encoding="utf-8"))
+        text = note.read_text(encoding="utf-8")
     except (OSError, ValueError):
-        return
-    if UNFINISHED.fullmatch(unfinished.name):
-        _remove(unfinished)
+        return []
     _remove(note)
+    try:
+        said = json.loads(text)
+        files, target, kind = [Path(name) for name in said["files"]], Path(said["target"]), FORMATS[said["kind"]]
+    except (ValueError, TypeError, KeyError):
+        files, target, kind = [Path(text)], Path(text), FORMATS["mov"]  # as it was written before there were pairs
+    files = [path for path in files if UNFINISHED.fullmatch(path.name) and path.is_file()]
+    saved: list[Path] = []
+    try:
+        if not kind.is_huge and len(files) == len(kind.parts):
+            lengths = [_length(path) for path in files]
+            if min(lengths) >= 5:
+                shortest = min(lengths) if len(files) > 1 else None
+                files = [_wrap_up(path, kind, seconds=shortest) for path in files]
+                saved = _finish(files, target.with_name(f"{target.stem} (unfinished){target.suffix}"), kind)
+    except MouseError:
+        log.exception("rescue")
+    finally:
+        for path in files:
+            _remove(path)
+            if UNFINISHED.fullmatch(path.name):
+                _remove(_second(path))
+    return saved
 
 
-def save_picture(renderer: Renderer, seconds: float, target: Path) -> None:
+def _length(video: Path) -> float:
+    process = start([program("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", video],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)  # fmt: skip
+    last = 0.0
+    for line in process.stdout:
+        try:
+            last = max(last, float(line.decode().strip().strip(",")))
+        except ValueError:
+            pass
+    process.wait()
+    return last
+
+
+def save_picture(renderer, seconds: float, target: Path) -> None:
     """Save one frame as a transparent PNG."""
     picture = cv2.imencode(".png", cv2.cvtColor(renderer.straight(seconds), cv2.COLOR_RGBA2BGRA))[1].tobytes()
     unfinished = _claim(target)
@@ -248,24 +389,34 @@ def _wait(pause: threading.Event, cancel: threading.Event) -> None:
         raise Cancelled
 
 
-def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cancel, pause) -> None:
-    """Without `audio`, only the picture is encoded (used for size estimates)."""
-    size = f"{renderer.width}x{renderer.height}"
-    command = [program("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-r", FPS, "-i", "pipe:0"]
+def encode(renderer, audio, targets: list[Path], kind: VideoFormat, encoder: str, key: str, frames, progress, cancel, pause,
+           step: int = 1, caps: tuple[int | None, ...] = (None,), look: Callable[[int, int], None] = lambda done, total: None) -> None:  # fmt: skip
+    """Without `audio`, only the picture is encoded (used for planning)."""
+    width, height = renderer.width, renderer.height
+    command = [program("ffmpeg"), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}", "-r", FPS, "-i", "pipe:0"]
+    sound = []
     if audio is not None:
-        command += ["-i", audio.absolute(), "-map", "0:v:0", "-map", "1:a:0"]
+        command += ["-i", audio.absolute()]
         # The sound gets exactly the video's length: silence fills the last part-frame.
-        command += ["-af", f"{STEADY_CLOCK},apad,atrim=end={len(frames) / FPS:.6f}", *kind.audio]
-    command += ["-vf", TO_YUV.format(kind.pixels), *video_options(kind, encoder, renderer.width, renderer.height, FPS)]
-    command += [*kind.container, target.absolute()]
+        sound = ["-map", "1:a:0", "-af", f"{STEADY_CLOCK},apad,atrim=end={len(frames) / FPS:.6f}", *kind.audio]
+    yuv = TO_YUV.format(kind.pixels)
+    if len(targets) == 1:
+        command += ["-map", "0:v:0", *sound, "-vf", yuv, *video_options(encoder, width, height, FPS, step, caps[0]), *kind.container, targets[0].absolute()]
+    else:
+        mask = "alphaextract,scale=in_range=full:out_range=limited,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited"
+        command += ["-filter_complex", f"[0:v]split[a][b];[a]{yuv}[colour];[b]{mask}[mask]"]
+        command += ["-map", "[colour]", *sound, *video_options(encoder, width, height, FPS, step, caps[0]), *kind.container, targets[0].absolute()]
+        command += ["-map", "[mask]", "-an", *video_options(encoder, width, height, FPS, step, caps[-1]), *kind.container, targets[1].absolute()]
     process = start(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     errors = ErrorReader(process)
     try:
         with _Sender(process.stdin) as sender:
             for done, number in enumerate(frames):
                 _wait(pause, cancel)
-                if done % FPS == 0 and _is_full(target.parent):
-                    raise _EncoderFailed("the disk is nearly full")
+                if done % FPS == 0:
+                    if _is_full(targets[0].parent):
+                        raise EncoderFailed("the disk is nearly full")
+                    look(done, len(frames))
                 sender.send(video_frame(renderer, number / FPS, kind, key))
                 progress(done + 1, len(frames))
         process.stdin.close()
@@ -277,10 +428,11 @@ def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cance
                 if cancel.is_set():
                     raise Cancelled from None
         if process.returncode != 0:
-            raise _EncoderFailed(errors.text())
+            raise EncoderFailed(errors.text())
+        look(len(frames), len(frames))
     except (BrokenPipeError, ConnectionResetError, OSError) as error:
         stop(process)
-        raise _EncoderFailed(errors.text()) from error
+        raise EncoderFailed(errors.text()) from error
     finally:
         stop(process)
         try:
@@ -289,45 +441,7 @@ def _encode(renderer, audio, target, kind, encoder, key, frames, progress, cance
             pass
 
 
-SETTLING = 20 * FPS  # H.264 encoders start low and need up to 15 seconds to reach their normal rate
-
-
-def estimate_size(renderer: Renderer, format_key: str, key_colour: str = "green", graphics_card: bool = True,
-                  cancel: threading.Event | None = None) -> int:  # fmt: skip
-    """Expected file size in bytes, from encoding short sections of this project."""
-    kind = FORMATS[format_key]
-    encoder = working_encoders(kind, graphics_card)[0]
-    total = frame_count(renderer)
-
-    def sizes(begin: int, count: int) -> list[int]:
-        with tempfile.TemporaryDirectory(prefix="mouse-") as folder:
-            sample = Path(folder) / f"sample{kind.suffix}"
-            try:
-                _encode(renderer, None, sample, kind, encoder, key_colour, range(begin, min(total, begin + count)),
-                        lambda done, count: None, cancel or threading.Event(), threading.Event())  # fmt: skip
-            except _EncoderFailed as error:
-                if _is_full(sample.parent):
-                    raise DiskFull("The disk is full. Free some space, then try again.") from error
-                raise MouseError("The size could not be worked out.") from error
-            return _packet_sizes(sample)
-
-    if format_key == "mp4":
-        found = sizes(0, SETTLING)
-        settled = found[-4 * FPS :]  # two whole groups of pictures
-        video = sum(found) + (total - len(found)) * sum(settled) / len(settled)
-    else:
-        first, rest = [], []
-        for part in (0.15, 0.5, 0.85):
-            found = sizes(max(0, min(total - 20, int(total * part))), 20)
-            first.append(found[0])
-            rest += found[1:] or found
-        whole_pictures = total if format_key == "mov" else math.ceil(total / (FPS * 5))
-        video = whole_pictures * sum(first) / len(first) + (total - whole_pictures) * sum(rest) / len(rest)
-    sound_per_second = {"mov": 192_000, "webm": 20_000, "mp4": 24_000}[format_key]
-    return int(video + sound_per_second * total / FPS)
-
-
-def _packet_sizes(video: Path) -> list[int]:
+def packet_sizes(video: Path) -> list[int]:
     process = start([program("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=size",
                      "-of", "csv=p=0", video], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)  # fmt: skip
     text = process.communicate()[0].decode()

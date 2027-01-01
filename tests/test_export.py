@@ -9,8 +9,11 @@ import pytest
 from conftest import LENGTH, RATE, SPEAKING, decode, decode_sound, probe
 
 from mouse.core.errors import Cancelled, MouseError
-from mouse.export.exporter import FPS, estimate_size, export_video, frame_count
+from mouse.core.paths import program
+from mouse.export.exporter import FPS, export_video, frame_count, names_of
+from mouse.export.formats import FORMATS, working_encoders
 from mouse.export.key_colour import KEY_COLOURS, suggest_key_colour
+from mouse.export.plan import plan_export, usual_limit
 from mouse.render.renderer import Renderer
 
 EXPECTED = {
@@ -93,9 +96,65 @@ def test_bad_sound_fails_cleanly(project, tmp_path):
 @pytest.mark.parametrize("kind", EXPECTED)
 def test_size_estimate(project, beeps, tmp_path, kind):
     renderer = Renderer(project, 360)
-    expected = estimate_size(renderer, kind)
-    export_video(renderer, beeps, tmp_path / f"a.{kind}", kind)
-    assert 0.5 < expected / (tmp_path / f"a.{kind}").stat().st_size < 2.5
+    plan = plan_export(renderer, kind)
+    made = export_video(renderer, beeps, tmp_path / f"a.{kind}", kind, plan=plan)
+    assert made.size == (tmp_path / f"a.{kind}").stat().st_size
+    assert 0.6 < plan.size / made.size < 1.6 and plan.seconds > 0  # very short and tiny: the sound and the file's own lists count most
+    assert not plan.is_poor and not plan.is_lower
+
+
+def test_video_and_mask(project, beeps, tmp_path):
+    """The same length, pictures and size; together they give the object back."""
+    renderer = Renderer(project, 360)
+    made = export_video(renderer, beeps, tmp_path / "můj.mp4", "mask")
+    assert [made.path, *made.others] == names_of(tmp_path / "můj.mp4", FORMATS["mask"]) == [tmp_path / "můj_color.mp4", tmp_path / "můj_mask.mp4"]
+    assert names_of(made.path, FORMATS["mask"]) == [made.path, *made.others] and made.size == sum(p.stat().st_size for p in tmp_path.glob("*.mp4") if p.stem.startswith("můj"))
+    colour, mask = (decode(path, renderer.width, renderer.height) for path in (made.path, *made.others))
+    assert len(colour) == len(mask) == frame_count(renderer)
+    assert "audio" in probe(made.path) and "audio" not in probe(made.others[0])
+    exact = renderer.straight(36 / FPS)
+    assert np.abs(mask[36][..., 0].astype(int) - exact[..., 3]).mean() < 1.5 and mask[:, 0, 0, 0].max() <= 2 and mask[36][..., 0].max() >= 253
+    solid = exact[..., 3] == 255
+    assert np.abs(colour[36][solid][:, :3].astype(int) - exact[solid][:, :3]).mean() < 6
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Apple's own encoder")
+def test_hevc_keeps_the_transparency(project, beeps, tmp_path):
+    try:
+        working_encoders(FORMATS["hevc"])
+    except MouseError:
+        pytest.skip("this Mac can't")
+    renderer = Renderer(project, 360)
+    made = export_video(renderer, beeps, tmp_path / "a.mov", "hevc")
+    frames = decode(made.path, renderer.width, renderer.height)
+    assert len(frames) == frame_count(renderer) and frames[:, 0, 0, 3].max() == 0 and frames[:, renderer.height // 2, renderer.width // 2, 3].min() == 255
+
+
+@pytest.mark.parametrize("kind", ["mp4", "webm", "mask"])
+def test_a_small_limit_is_kept(project, beeps, tmp_path, kind):
+    renderer = Renderer(project, 720)
+    usual = plan_export(renderer, kind, "high")
+    limit = int(usual.size * 0.75)
+    plan = plan_export(renderer, kind, "high", limit)
+    assert plan.is_lower and plan.size < limit
+    assert export_video(renderer, beeps, tmp_path / f"a{FORMATS[kind].suffix}", kind, plan=plan, may_restart=True).size <= limit
+
+
+def test_a_far_too_small_limit_says_what_would_do(project):
+    plan = plan_export(Renderer(project, 720), "webm", "high", 20_000)
+    assert plan.is_poor and plan.sensible > 20_000
+
+
+def test_ten_gigabytes_for_every_hour():
+    assert usual_limit(60) == usual_limit(3600) == 10_000_000_000 and usual_limit(9000) == 25_000_000_000
+
+
+def test_a_whole_picture_every_two_seconds(project, beeps, tmp_path):
+    for kind in ("mp4", "webm"):
+        made = export_video(Renderer(project, 240), beeps, tmp_path / f"a.{kind}", kind)
+        flags = subprocess.run([program("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=flags", "-of", "csv=p=0", made.path], capture_output=True, text=True)
+        whole = [number for number, line in enumerate(flags.stdout.split()) if line.startswith("K")]
+        assert whole[0] == 0 and max(np.diff([*whole, frame_count(Renderer(project, 240))])) <= 60
 
 
 @pytest.mark.parametrize("colour, never", [((20, 190, 70), "green"), ((20, 70, 200), "blue"), ((240, 30, 230), "magenta")])

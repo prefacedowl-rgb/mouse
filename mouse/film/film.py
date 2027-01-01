@@ -10,7 +10,7 @@ import skia
 
 from mouse.core.project import Framing, RealFace
 from mouse.film.actor import Actor
-from mouse.film.head import HeadTrack
+from mouse.film.head import STEPS, HeadTrack
 from mouse.render.live import LookSettings, onto, reach, with_room
 from mouse.render.renderer import MARGIN, frame_matrix, frame_size
 from mouse.render.solid import Solid, make_renderer
@@ -93,6 +93,14 @@ class FilmRenderer:
         """Whether this film can be drawn with `use`, without starting again."""
         mine = self.film
         return mine.mask is film.mask and mine.head is film.head and mine.make_actor is film.make_actor and framing.shape == self._shape
+
+    def busiest_moment(self) -> float:
+        """Where the head moves most, in seconds: the hardest part for a video encoder."""
+        moved, window = np.abs(np.diff(self.film.head.moved, axis=0)).sum(axis=1), 2 * STEPS
+        if len(moved) <= window:
+            return 0.0
+        sums = np.cumsum(np.insert(moved, 0, 0.0))
+        return float((sums[window:] - sums[:-window]).argmax() / STEPS)
 
     def draw(self, seconds: float) -> None:
         when = seconds - self.face.later / 1000
