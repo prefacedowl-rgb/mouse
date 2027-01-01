@@ -14,6 +14,7 @@ from test_app import application, files, rest, until as wait, window  # noqa: F4
 from test_export_screen import export, save_as
 from test_moods_screen import FakeSound
 
+from mouse.export.exporter import packet_sizes
 from mouse.film import mouth_set as ms
 from mouse.live import camera as cameras
 from mouse.ui import mouth_set as screens
@@ -140,11 +141,11 @@ def test_from_a_voice_recording_through_the_guide_to_a_video(window, guide, file
     until(lambda: window.real.is_ready and window.real.stage.pixels is not None)
     window.real.next_button.click()
     until(lambda: window.export.is_ready and window.export._works)
-    save_as(monkeypatch, tmp_path / "out.mov")
-    window.export._choose(quality="720p")
+    save_as(monkeypatch, tmp_path / "out.webm")
+    window.export._choose(quality="720p", file_kind="webm")
     export(window.export, 60)
-    found = probe(tmp_path / "out.mov")
-    assert "audio" in found and int(found["video"]["nb_frames"]) > 10
+    found = probe(tmp_path / "out.webm")
+    assert "audio" in found and len(packet_sizes(tmp_path / "out.webm")) > 10
 
 
 def test_one_sound_again_and_deleting_everything(window, guide, monkeypatch):

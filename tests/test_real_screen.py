@@ -11,6 +11,7 @@ from test_app import answers, application, files, until, window  # noqa: F401 (f
 from test_export_screen import export, save_as
 from test_moods_screen import FakeSound
 
+from mouse.export.exporter import packet_sizes
 from mouse.core.project import RealFace
 from mouse.core.project_file import open_project
 from mouse.ui.window import Window
@@ -50,13 +51,13 @@ def test_the_whole_way_to_a_video(window, real, tmp_path, monkeypatch):
     real.next_button.click()
     until(lambda: window.export.is_ready and window.export._works)
     assert window.export.back_button.text() == "Your face"
-    save_as(monkeypatch, tmp_path / "out.mov")
-    window.export._choose(quality="720p")
+    save_as(monkeypatch, tmp_path / "out.webm")
+    window.export._choose(quality="720p", file_kind="webm")
     export(window.export, 300 if NO_CARD else 60)
     assert window.export.canvas.card.title == "Your video is ready"
-    found = probe(tmp_path / "out.mov")
-    assert "audio" in found and int(found["video"]["nb_frames"]) == 186
-    frames = decode(tmp_path / "out.mov", int(found["video"]["width"]), int(found["video"]["height"]))
+    found = probe(tmp_path / "out.webm")
+    assert "audio" in found and len(packet_sizes(tmp_path / "out.webm")) == 186
+    frames = decode(tmp_path / "out.webm", int(found["video"]["width"]), int(found["video"]["height"]))
     assert len(frames) == 186 and frames[:, 0, 0, 3].max() == 0 and frames[100, 360, frames.shape[2] // 2, 3] == 255
     change = np.abs(np.diff(frames[..., :3].astype(np.int16)[:, ::4, ::4], axis=0)).mean(axis=(1, 2, 3))
     assert np.abs(np.sort(np.argsort(change)[-6:]) + 1 - [30, 42, 90, 102, 150, 162]).max() <= 1  # the mouth opens and shuts with the tone
