@@ -77,8 +77,8 @@ Only for building the Mac programs, from PyPI, not inside the app: CMake 4.5.2, 
   Qt files, and the licence text must come with the app.
 - **FFmpeg.** Both apps have LGPL builds. Their files stay separate, so users can
   replace them. If you sell the app, keep a copy of FFmpeg's source code for that exact
-  version, and offer it next to the download. H.264 and AAC may also need patent licences in
-  some countries.
+  version, and offer it next to the download. H.264, HEVC and AAC may also need patent licences in
+  some countries. WebM (VP9 and Opus) is free of such fees. HEVC is only made by Apple's own encoder in macOS.
 - **The Mac app is not signed by Apple.** To give it to others without warnings you need a
   paid Apple Developer account. That is a rule of Apple's, not of a licence.
 - **3D models.** Mouse comes without any. A `.glb` from the internet has its own licence:

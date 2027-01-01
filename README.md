@@ -108,16 +108,38 @@ On the moods screen:
 
 On the export screen:
 
-- Choose MOV (video editors, very large), WebM (websites, small, slower), green
-  screen MP4 (almost every editing app) or a PNG picture of the moment you see.
+- Answer "Where will you use this video?", and Mouse picks the kind of file:
+
+  | Answer | File | Transparent? |
+  |---|---|---|
+  | CapCut and most editing apps (chosen at first) | green screen MP4 | no, you remove the colour |
+  | OBS and websites | WebM (VP9) | yes |
+  | Premiere Pro | two MP4s: `name_color` and `name_mask` | with the mask |
+  | Apps on a Mac (only on a Mac that can make it) | MOV (HEVC) | yes, but perhaps not on Windows |
+  | Just a picture | PNG | yes |
+  | Advanced: very large files | MOV (ProRes 4444), often more than 80 GB an hour | yes |
+
+- "Quality" is Small, Balanced or High. "Maximum file size" starts at 10 GB; for videos longer than an hour
+  it counts for each hour. Mouse aims for a quality, not for a size, so most videos are much smaller than that.
+  If the limit is too small for a good picture, it says so and names a size that would do.
+- The two MP4s in Premiere Pro: put `name_color` on a track above your background and `name_mask` on the track above
+  that. Give `name_color` the effect Track Matte Key, set Matte to the track of the mask, and Composite Using to Matte Luma.
+- For an object with fine hair, fur or spines, use WebM or the mask: a green screen leaves a little colour in them.
 - "Fit" follows the object closely. In 9:16, 1:1 and 16:9, drag the object to place
   it and a yellow corner to resize it. Arrow keys nudge it (Shift: bigger steps).
-- The expected size comes from encoding short pieces of your own video.
+- The expected size and time come from encoding eight short pieces of your own video, one of them the busiest.
+- During an export you see the size so far and the size expected at the end. If it is going to be more than your limit,
+  Mouse offers to start again smaller. It never changes the quality in the middle, or the length, pictures a second or resolution.
 - An export can be paused and cancelled. The computer stays awake meanwhile. The file
-  gets its name only when it is complete, and an export stops before the disk is full.
+  gets its name only when it is complete, and an export stops before the disk is full. If the computer stops in the
+  middle, the next start of Mouse saves what was done of an MP4 or WebM as "name (unfinished)". An MP4 needs its size
+  twice for a moment, while it is finished. Videos have 30 pictures a second.
+
+"Make a video smaller…" on Home turns a large MOV from Mouse into a WebM, the two MP4s or a green screen MP4. The
+original is never changed. The new file is checked for the same length, number of pictures, sound and transparency.
 
 In Settings (on Home, or Cmd/Ctrl+comma): light or dark theme, the folder where saving
-starts, the quality of new projects, the graphics card, and the opening animation.
+starts, the resolution of new projects, the graphics card, and the opening animation.
 A click or any key skips the opening. It is left out when the computer is set to show
 less movement.
 
@@ -127,6 +149,10 @@ shows where you are.
 A saved project can also be exported from the command line:
 
     .venv/bin/python -m mouse.cli --project "My box.mouse" --out talk.mp4
+
+Add `--format mask`, `--level small` (or `high`) and `--limit 5` (GB) if you like. To make a large video smaller:
+
+    .venv/bin/python -m mouse.cli --shrink big.mov --out small.webm
 
 A `.mouse` file is a zip with the photo and recording exactly as they were, the
 cut-out before and after painting, and the settings. Unsaved work is kept every

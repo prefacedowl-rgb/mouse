@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from conftest import probe
+from conftest import NO_CARD, probe
 from drawn_face import draw_face
 from drawn_person import LOOKS, record_set, syllables, voice
 from PySide6.QtCore import QTimer
@@ -143,7 +143,7 @@ def test_from_a_voice_recording_through_the_guide_to_a_video(window, guide, file
     until(lambda: window.export.is_ready and window.export._works)
     save_as(monkeypatch, tmp_path / "out.webm")
     window.export._choose(quality="720p", file_kind="webm")
-    export(window.export, 60)
+    export(window.export, 300 if NO_CARD else 60)
     found = probe(tmp_path / "out.webm")
     assert "audio" in found and len(packet_sizes(tmp_path / "out.webm")) > 10
 

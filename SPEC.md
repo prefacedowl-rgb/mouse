@@ -58,7 +58,15 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 ## Renderer and exports
 
 - One GPU renderer (moderngl) for preview, OBS and files, with true transparency.
-- Transparent MOV and WebM, green screen MP4, PNG.
+- Green screen MP4 (H.264, chosen at first), transparent WebM (VP9), MP4 with a mask, transparent HEVC MOV on Macs that can, PNG, and
+  ProRes 4444 under "Advanced".
+- One hour is always planned to stay under 10 GB: never more than 90% of the limit, and never more than 20 Mbit/s for everything together.
+- Encoders aim for a quality and have a ladder of six steps. Eight sections of exactly one keyframe group (2 seconds), one of them the busiest, are
+  encoded first. If they would not fit, the next lower step is tried. This gives the size, the time and the settings (`mouse/export/plan.py`).
+- Apple's encoder gets no bitrate cap: with one it aims much too low and the first seconds look bad. VP9's cap counts for the colours and
+  the transparency separately, so the budget is divided by what each needed.
+- The length, resolution and 30 pictures a second never change by themselves, and FFmpeg's `-fs` is never used.
+- MP4s are written in pieces (`frag_keyframe+delay_moov`) and put together at the end without encoding again. HEVC with transparency is not: that loses it.
 
 ## Live streaming
 

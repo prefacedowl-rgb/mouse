@@ -25,6 +25,9 @@ To open Mouse on the Mac, open `out/mac/Mouse.app`, or run this in the project f
 2. In Mouse, add an object photo, choose this video, and export a green screen MP4.
 3. Look at the lips and listen at the start, middle and end.
 
+4. Import the video into the editing app you use, and remove the colour. In CapCut: Video, Remove BG, Chroma key (names can
+   differ between versions). If you use Premiere Pro, also try "Premiere Pro" on the export screen, which makes two files.
+
 ## 3. OBS on the Mac (10 minutes)
 
 1. Start Go Live in Mouse, and keep "OBS, through Syphon (transparent)" on.
