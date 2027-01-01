@@ -78,13 +78,13 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 |---|---|---|
 | 1 | Find and fix the lip sync bug | Done |
 | 2 | Real-face prototype window, beside a reference frame | Done, not yet compared: `reference/look.mkv` is missing |
-| 3 | OBS output, measured | Mac measured without OBS itself; Windows not yet run |
+| 3 | OBS output, measured | Mac measured without OBS itself; Spout accepts pictures on Windows, speed not yet measured |
 | 4 | Go Live screen, guide, sync test, hotkeys, quality modes | Done |
 | 5 | Video file mode and export; ears removed everywhere | Done, tested with drawn faces; a real recording not yet tried |
 | 6 | Mouth Set and audio-only mode, also live | Done, tested with a drawn person and computer voices; a real person not yet tried |
 | 7 | Mac version, with Syphon | Done: `Mouse.app` for Apple Silicon, tried without camera and microphone. Not signed by Apple |
 | 8 | Optional `.glb` objects | Done, tested with a mug made for the tests |
-| 9 | Full tests, packaging, licences | Done on the Mac. Needs a new Windows build, and the tests in `TRY_IT.md` |
+| 9 | Full tests, packaging, licences | Done, except the tests in `TRY_IT.md`, which need a person or a real PC |
 
 ## Tests that must pass at the end
 

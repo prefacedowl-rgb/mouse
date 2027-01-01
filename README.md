@@ -15,7 +15,7 @@ A desktop app for Windows and Mac that makes any object talk.
 | M6: moods timeline | Done |
 | M7: export screens | Done |
 | M8: opening animation, settings, accessibility, design check | Done |
-| M9: Windows app | An early version was built. A new build with everything below is still needed |
+| M9: Windows app | Built and checked on GitHub, without a graphics card. `TRY_IT.md` has the tests for a real PC |
 | Real face, video of yourself, Mouth Set, Go Live for OBS | Done on the Mac; `TRY_IT.md` has the tests that need a real camera, OBS or Windows |
 | Mac app, 3D objects | Done |
 
@@ -159,7 +159,8 @@ may say "Windows protected your PC" the first time: choose "More info", then "Ru
 
 It can only be built on Windows. GitHub does it when asked:
 
-    gh workflow run windows.yml
+    gh workflow run windows.yml                            # only the app
+    gh workflow run windows.yml -f tests=true -f app=false  # only the tests, without the ones that measure speed
 
 The finished zip is under "Releases" in the GitHub repository, as a draft. To build it on
 a Windows PC with Python 3.11 instead:

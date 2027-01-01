@@ -42,9 +42,11 @@ To open Mouse on the Mac, open `out/mac/Mouse.app`, or run this in the project f
 
 ## 5. Windows and a game (45 minutes)
 
-This needs a new Windows build. The old download lacks the real face, Go Live and many fixes.
+Use the download from 1 January 2027 or later. Older ones lack the real face, Go Live and many fixes.
+It is under [Releases](https://github.com/prefacedowl-rgb/mouse/releases), as a draft: sign in to GitHub to see it.
 
-1. Unzip it, open `Mouse.exe`, and do tests 1 and 2.
+1. Delete the old `Mouse` folder. Unzip the new one ("Extract All…"), open `Mouse.exe`, and do tests 1 and 2.
+   If Windows says "Windows protected your PC", choose "More info", then "Run anyway".
 2. Press "Setup guide" in Go Live and follow the steps for the Spout2 plugin. "Composite mode" must be
    "Premultiplied Alpha". Check the edges as in test 3.
 3. Start your game and note its fps without Mouse. Start Go Live and note it again in the same place. The loss
