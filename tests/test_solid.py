@@ -169,3 +169,34 @@ def test_not_a_model_at_all(tmp_path, mug):
             load_model(tmp_path / name)
     with pytest.raises(MouseError, match="not found"):
         load_model(tmp_path / "no.glb")
+
+
+def test_simple_graphics_without_smoothing_are_enough(solid, monkeypatch):
+    """Some computers, such as those without a graphics card, look at only one spot of each pixel."""
+    from mouse.render import live
+    from mouse.render import solid as solid_drawing
+
+    view = solid.view
+    pictures = []
+    for spots in (4, 0):
+        monkeypatch.setattr(live, "smoothing", lambda gl: spots)
+        monkeypatch.setattr(solid_drawing, "smoothing", lambda gl: spots)
+        for make in (lambda: SolidRenderer(solid, 320, 180), lambda: live.LiveRenderer(view.plain, view.mask, 320, 180)):
+            made = make()
+            made.render(Hold(side=10), LookSettings())
+            pictures.append(made.read_straight().astype(int))
+            made.release()
+    for smooth, simple in zip(pictures[:2], pictures[2:]):
+        assert (smooth[..., 3] == 255).mean() > 0.05
+        assert abs((smooth[..., 3] - simple[..., 3]).mean()) < 2
+
+
+def test_graphics_that_are_too_old_are_explained(solid, monkeypatch):
+    import moderngl
+
+    def refuse(**_):
+        raise ValueError("no")
+
+    monkeypatch.setattr(moderngl, "create_standalone_context", refuse)
+    with pytest.raises(MouseError, match="graphics"):
+        SolidRenderer(solid, 320, 180)

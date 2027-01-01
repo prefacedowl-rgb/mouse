@@ -14,7 +14,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from mouse.core.model import Model
-from mouse.render.live import _OBJECT_F, LiveRenderer, onto, with_room
+from mouse.render.live import _OBJECT_F, LiveRenderer, onto, open_graphics, smoothing, with_room
 from mouse.tracking.steady import Hold, rotation
 
 _VIEW = 1536  # pixels across the front view
@@ -101,7 +101,7 @@ class Solid:
 
     @cached_property
     def view(self) -> View:
-        context = moderngl.create_standalone_context(require=330)
+        context = open_graphics()
         try:
             return _front_view(context, self.model, self.turn, self.tilt)
         finally:
@@ -221,7 +221,8 @@ class SolidRenderer(LiveRenderer):
     def __init__(self, solid: Solid, width: int = 1280, height: int = 720):
         self._solid = solid
         super().__init__(solid.view.plain, solid.view.mask, width, height, _VIEW * 2)
-        self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=4)], self.gl.depth_renderbuffer((width, height), samples=4))
+        spots = smoothing(self.gl)
+        self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=spots)], self.gl.depth_renderbuffer((width, height), samples=spots))
 
     def _make_surface(self, mask: np.ndarray) -> None:
         view = self._solid.view

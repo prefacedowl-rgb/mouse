@@ -250,6 +250,9 @@ def main() -> int:
     except (KeyboardInterrupt, Cancelled):
         print("\nCancelled.", file=sys.stderr)
         return 130
+    except Exception as error:
+        print(f"\nSomething unexpected went wrong, and nothing more was made. ({type(error).__name__}: {error})", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

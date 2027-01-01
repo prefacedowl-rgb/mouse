@@ -5,6 +5,7 @@ object is drawn as a gently curved surface, and each spot of it asks whether an 
 lies there. The face is part of the surface, so it can't slip or show outside the object.
 """
 
+import logging
 from dataclasses import dataclass
 
 import cv2
@@ -13,9 +14,12 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial.transform import Rotation
 
+from mouse.core.errors import MouseError
 from mouse.core.project import object_box
 from mouse.tracking.face import LEFT_EYE, LIPS, NOSE, RIGHT_EYE, Face, head_shape
 from mouse.tracking.steady import Hold, OneEuro, rotation
+
+log = logging.getLogger(__name__)
 
 STRAIGHT = 1024  # pixels across the straightened face
 REACH = 10.0  # centimetres from its middle to its edge
@@ -126,11 +130,24 @@ class LookSettings:
     middle: tuple[float, float] | None = None  # of the face, as fractions of the object's box
 
 
+def open_graphics() -> moderngl.Context:
+    try:
+        return moderngl.create_standalone_context(require=330)
+    except Exception as error:
+        log.exception("graphics")
+        raise MouseError("This computer’s graphics can’t draw the object. Update the graphics driver, then open Mouse again.") from error
+
+
+def smoothing(gl: moderngl.Context) -> int:
+    """How many spots of each pixel are looked at, for smooth edges. Drawing without a graphics card may allow only one."""
+    return 4 if gl.max_samples >= 4 else 0
+
+
 class LiveRenderer:
     """One object. Use it from one thread. `draw` gives premultiplied RGBA with real transparency."""
 
     def __init__(self, rgb: np.ndarray, mask: np.ndarray, width: int = 1280, height: int = 720, sharpest: int = 2048):
-        self.gl = moderngl.create_standalone_context(require=330)
+        self.gl = open_graphics()
         self.width, self.height = width, height
         rgb, mask = with_room(rgb, cv2.BORDER_REPLICATE, mask), with_room(mask, cv2.BORDER_CONSTANT, mask)
         shrink = min(1.0, sharpest / max(mask.shape))
@@ -162,7 +179,7 @@ class LiveRenderer:
         self._straight.build_mipmaps()
         self._camera: moderngl.Texture | None = None
         self._kept: dict[int, tuple[np.ndarray, moderngl.Texture]] = {}  # pictures that come back again and again
-        self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=4)])
+        self._many = self.gl.framebuffer([self.gl.renderbuffer((width, height), 4, samples=smoothing(self.gl))])
         self.finished = self.gl.texture((width, height), 4)  # premultiplied; row 0 is the bottom
         self._whole = self.gl.framebuffer([self.finished])
         self._last = self.gl.program(vertex_shader=_LAST_V, fragment_shader=_LAST_F)

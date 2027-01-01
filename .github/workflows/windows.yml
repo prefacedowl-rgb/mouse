@@ -3,6 +3,7 @@ on:  # only when asked, because it uses the account's free minutes
   workflow_dispatch:
     inputs:
       tests: { type: boolean, default: false, description: Also run all tests }
+      app: { type: boolean, default: true, description: Build the app }
 
 permissions:
   contents: read
@@ -15,13 +16,12 @@ jobs:
   tests:
     if: inputs.tests
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        half: [0, 1]
+        part: [0, 1, 2, 3, 4, 5]
     env:
-      MOUSE_TEST_HALF: ${{ matrix.half }}
       PYTHONUTF8: 1
     steps:
       - uses: actions/checkout@v7
@@ -31,9 +31,12 @@ jobs:
         with: { path: out/downloads, key: "programs-${{ hashFiles('build_app/get_parts.py') }}" }
       - run: pip install -r requirements-dev.txt
       - run: python build_app/get_parts.py programs
-      - run: python -m pytest -q --durations=8
+      # These computers have no graphics card, so Mesa draws in software.
+      - run: Copy-Item "$env:pythonLocation/Lib/site-packages/PySide6/opengl32sw.dll" "$env:pythonLocation/opengl32.dll"
+      - run: python tools/run_tests_part.py ${{ matrix.part }} 6
 
   app:
+    if: inputs.app
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
