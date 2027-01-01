@@ -37,6 +37,11 @@ for file in "वीडियो.mov" "video ž.webm" "વિડિઓ.mp4"; do
   length=$(seconds "$place/$file")
   awk "BEGIN { d = ${length:-0} - $sound; exit !(d < 0.05 && d > -0.05) }"; check "$file is as long as the voice ($length s and $sound s)" $?
 done
+clean "$inside/MacOS/mouse-cli" --shrink "$place/वीडियो.mov" --out "$place/malé छोटा.webm" >"$results/small.txt" 2>&1
+check "a large video becomes a small WebM" $?
+clean "$inside/MacOS/mouse-cli" --shrink "$place/वीडियो.mov" --format mask --out "$place/malé छोटा.mp4" >>"$results/small.txt" 2>&1
+check "a large video becomes a video and a mask" $?
+[ -s "$place/malé छोटा_color.mp4" ] && [ -s "$place/malé छोटा_mask.mp4" ] && [ -s "$place/वीडियो.mov" ]; check "both files are there, and the original too" $?
 cp "$samples/me.mp4" "$place/já मैं.mp4"
 clean "$inside/MacOS/mouse-cli" --photo "$place/मेरा डिब्बा.jpg" --video "$place/já मैं.mp4" --quality 720p --out "$place/real.webm" "$results/real.png" >"$results/real.txt" 2>&1
 check "a video of a person talks on a photo that was just cut out" $?

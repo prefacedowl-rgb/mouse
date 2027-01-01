@@ -16,6 +16,7 @@ from conftest import decode, probe
 
 from mouse.core.awake import stay_awake
 from mouse.core.errors import MouseError
+from mouse.core.paths import program
 from mouse.export import exporter, formats
 from mouse.export.exporter import DiskFull, check_space, export_video, frame_count, rescue, save_picture, space_needed
 from mouse.export.formats import encoder_works, h264_candidates, what_works
@@ -127,6 +128,23 @@ def test_the_graphics_card_can_be_switched_off(project, beeps, folder):
 def test_this_computer_can_make_everything():
     works = what_works()
     assert all(works[key] for key in ("mp4", "webm", "mask", "mov"))
+
+
+@pytest.mark.parametrize("encoder", [*formats._QUALITY, *formats._BITS, "prores_ks"])
+def test_ffmpeg_knows_every_setting(encoder):
+    """Most computers don't have all these graphics cards, but FFmpeg can still say which settings each encoder has."""
+    help_text = subprocess.run([program("ffmpeg"), "-v", "error", "-h", f"encoder={encoder.split(':')[0]}"], capture_output=True, text=True).stdout
+    if f"Encoder {encoder.split(':')[0]}" not in help_text:
+        pytest.skip("not in this computer's FFmpeg")
+    for cap in (None, 8_000_000):
+        options = formats.video_options(encoder, 1920, 1080, 30, 1, cap)
+        assert len(options) % 2 == 0
+        for name, value in zip(options[::2], options[1::2]):
+            if name in {"-c:v", "-b:v", "-maxrate", "-bufsize", "-g", "-global_quality", "-q:v", "-profile:v", "-vendor"}:
+                continue
+            assert f"  {name} " in help_text, name
+            if not value.lstrip("-").replace(".", "").isdigit():
+                assert f"     {value} " in help_text, (name, value)
 
 
 def test_unfinished_videos_are_cleared_after_a_crash(project, beeps, folder, tmp_path):

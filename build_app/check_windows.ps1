@@ -44,6 +44,10 @@ foreach ($file in "वीडियो.mov", "video ž.webm", "વિડિઓ.mp
     Check ("{0} is as long as the voice ({1:n3} s and {2:n3} s)" -f $file, $length, $sound) ([Math]::Abs($length - $sound) -lt 0.05)
     if ($made -and $number -gt 1) { Copy-Item "$place\$file" "$Results\video-$number$([IO.Path]::GetExtension($file))" }
 }
+& $cli --shrink "$place\वीडियो.mov" --out "$place\malé छोटा.webm"
+Check "a large video becomes a small WebM" ($LASTEXITCODE -eq 0)
+& $cli --shrink "$place\वीडियो.mov" --format mask --out "$place\malé छोटा.mp4"
+Check "a large video becomes a video and a mask" ($LASTEXITCODE -eq 0 -and (Test-Path "$place\malé छोटा_color.mp4") -and (Test-Path "$place\malé छोटा_mask.mp4") -and (Test-Path "$place\वीडियो.mov"))
 if (Test-Path "$place\obrázek.png") { Copy-Item "$place\obrázek.png" "$Results\picture.png" } else { Check "the picture was made" $false }
 
 Write-Host "`n--- The window"
