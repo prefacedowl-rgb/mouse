@@ -93,6 +93,7 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 | 7 | Mac version, with Syphon | Done: `Mouse.app` for Apple Silicon, tried without camera and microphone. Not signed by Apple |
 | 8 | Optional `.glb` objects | Done, tested with a mug made for the tests |
 | 9 | Full tests, packaging, licences | Done, except the tests in `TRY_IT.md`, which need a person or a real PC |
+| 10 | One hour under 10 GB: small formats, size limit, estimates, making a video smaller | Done: real hours of 2.5 to 3.6 GB at 1080p (README). 4K measured for ten minutes. Encoders of NVIDIA, Intel and AMD cards not yet tried |
 
 ## Tests that must pass at the end
 
@@ -102,5 +103,6 @@ Controls: camera, resolution, 30/60 fps, mirror, brightness, colour match, edge 
 - No ears anywhere. The face never appears outside the object.
 - True transparency in OBS, with no coloured edge.
 - Two hours live with steady fps and memory.
+- A real hour at 1080p is under 10 GB as MP4, as WebM and as video with mask (both files together), guessed within 15% (`tools/check_size.py`).
 - Glasses, beards, all skin tones and dim light work, or give a helpful message.
 - All earlier tests pass.

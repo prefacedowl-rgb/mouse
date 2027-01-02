@@ -231,12 +231,30 @@ Measured with one hour of speech, 1080p, on the development Mac (10 cores):
 | Step | Time | Mouse's memory | Helper program's memory |
 |---|---|---|---|
 | Lip sync (English) | 17 min | up to 105 MB | up to 1.5 GB (nine at once) |
-| Green screen MP4, 3.9 GB | 23 min | 65-81 MB | 51-65 MB |
-| Transparent WebM, 2.1 GB | 32 min | 74-91 MB | 238-252 MB |
 
-Five minutes as MOV took 3.5 minutes and 6.3 GB, so an hour needs about 75 GB.
-The two one-hour videos were made at the same time. The memory figures are samples from the
-export itself; cutting out a new photo briefly needs 9-10 GB.
+The memory figures are samples; cutting out a new photo briefly needs 9-10 GB.
+
+One real hour of a talking person (drawn, every moment different) on a detailed object, 1080p, 30 pictures a second,
+quality "Balanced", exported on the same Mac one after the other. The hard case never stops talking, moves fast and is
+filmed with a grainy camera; the ordinary one has pauses and small movements.
+
+| Kind | Hard: size | Bitrate | Time | Ordinary: size | Bitrate |
+|---|---|---|---|---|---|
+| Green screen MP4 | 2,484,722,510 bytes | 5.52 Mbit/s | 31 min | 2,661,787,821 bytes | 5.92 Mbit/s |
+| Transparent WebM | 2,823,925,649 bytes | 6.28 Mbit/s | 85 min | 2,468,076,214 bytes | 5.48 Mbit/s |
+| Video and mask, both files | 3,383,580,809 bytes | 7.52 Mbit/s | 30 min | 3,643,140,539 bytes | 8.10 Mbit/s |
+
+- The size was guessed within 7%. The time was guessed within 30%.
+- 4K, ten minutes of the hard case: MP4 0.90 GB, WebM 1.04 GB, video and mask 1.25 GB. That is 5.4, 6.3 and 7.5 GB for
+  an hour, which was calculated and not exported.
+- No picture was missing or at another moment, at the start, in the middle and at the end. In the ordinary hour the sound was
+  0 ms off. The files were at most 8 ms longer than the recording.
+- Memory during the ordinary hour did not grow: at most 0.3 GB for Mouse and 1 GB for FFmpeg.
+- The same 30 seconds of the hard case need 729 MB as ProRes 4444, about 87 GB for an hour.
+
+To repeat it (add `--calm` for the ordinary one, `--quality 2160` for 4K). Pictures beside ProRes: `tools/compare_formats.py`.
+
+    .venv/bin/python tools/check_size.py 60 out/hour mp4 webm mask
 
 Real face, with one hour of video (720p, uneven frame times, a drawn person): lips and sound were never
 more than 27 ms apart, which is less than one picture (33 ms). Following the face took 5 minutes, the green

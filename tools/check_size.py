@@ -11,9 +11,10 @@ are in step and how close the picture is to a perfect one. The files are deleted
 
 import argparse
 import json
-import resource
+import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -22,7 +23,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "tools")]
-from busy_person import make_person  # noqa: E402
 from compare_formats import on, ssim  # noqa: E402
 
 from mouse.audio.voice import read_voice  # noqa: E402
@@ -47,7 +47,9 @@ def pictures(video: Path, first: int, count: int, width: int, height: int) -> np
 
 
 def sound(path: Path, begin: float, seconds: float) -> np.ndarray:
-    command = [program("ffmpeg"), "-v", "error", "-ss", str(begin), "-t", str(seconds), "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"]
+    """Cut out by the times in the file, without jumping: after a jump into a WebM, FFmpeg leaves out the first block."""
+    on_time = f"aresample=48000:async=1:min_hard_comp=0.001:first_pts=0,atrim=start={begin}:end={begin + seconds}"
+    command = [program("ffmpeg"), "-v", "error", "-i", path, "-vn", "-af", on_time, "-ac", "1", "-f", "f32le", "-"]
     return np.frombuffer(subprocess.run([str(part) for part in command], capture_output=True, check=True).stdout, np.float32)
 
 
@@ -58,6 +60,39 @@ def sound_shift(video: Path, voice: Path, begin: float) -> float:
     match = np.fft.irfft(np.fft.rfft(a[:size], 2 * size) * np.conj(np.fft.rfft(b[:size], 2 * size)))
     best = int(match.argmax())
     return (best - 2 * size if best > size else best) / 48
+
+
+class Memory:
+    """The most memory that this program and the FFmpeg it started use, looked at every two seconds."""
+
+    def __init__(self):
+        self.seen: list[tuple[float, float]] = []
+        self._over = threading.Event()
+        self._thread = threading.Thread(target=self._look, daemon=True)
+
+    def _look(self) -> None:
+        while not self._over.wait(2):
+            lines = subprocess.run(["ps", "-axo", "pid=,ppid=,rss=,comm="], capture_output=True, text=True).stdout.splitlines()
+            rows = [line.split(None, 3) for line in lines]
+            own = sum(int(rss) for pid, _, rss, _ in rows if int(pid) == os.getpid())
+            helper = sum(int(rss) for _, parent, rss, name in rows if int(parent) == os.getpid() and "ffmpeg" in name)
+            self.seen.append((own * 1024 / 1e9, helper * 1024 / 1e9))
+
+    def __enter__(self) -> "Memory":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        self._over.set()
+        self._thread.join()
+
+    def __str__(self) -> str:
+        if len(self.seen) < 10:
+            return "memory not seen"
+        part = len(self.seen) // 10
+        early, late = (max(own + helper for own, helper in piece) for piece in (self.seen[part : 3 * part], self.seen[-2 * part :]))
+        own, helper = (max(values) for values in zip(*self.seen))
+        return f"most memory: Mouse {own:.2f} GB, FFmpeg {helper:.2f} GB; together {early:.2f} GB near the start and {late:.2f} GB near the end"
 
 
 def check(video: Path, mask: Path | None, renderer, kind: str, key: str, first: int) -> tuple[int, float, float, float]:
@@ -108,7 +143,9 @@ def main() -> None:
     if not person.is_file():
         begin = time.monotonic()
         making = person.with_suffix(".making.mp4")
-        make_person(making, options.minutes * 60, options.calm).rename(person)
+        # In a program of its own: an hour of drawn voice needs gigabytes, which are not the export's.
+        subprocess.run([sys.executable, str(ROOT / "tests" / "busy_person.py"), str(options.minutes * 60), str(making), *(["calm"] if options.calm else [])], check=True)
+        making.rename(person)
         say(f"The person is filmed: {person.stat().st_size / 1e9:.2f} GB in {time.monotonic() - begin:.0f} s")
     rgb, mask = cut_out(load_photo(ROOT / "samples" / "cactus.jpg"))
     begin = time.monotonic()
@@ -123,7 +160,8 @@ def main() -> None:
         begin = time.monotonic()
         plan = plan_export(renderer, kind, options.level, key_colour=key)
         planning, begin = time.monotonic() - begin, time.monotonic()
-        made = export_video(renderer, person, options.folder / f"{name}-{kind}{FORMATS[kind].suffix}", kind, key, plan=plan, may_restart=True)
+        with Memory() as memory:
+            made = export_video(renderer, person, options.folder / f"{name}-{kind}{FORMATS[kind].suffix}", kind, key, plan=plan, may_restart=True)
         took = time.monotonic() - begin
         seconds, files = total / FPS, [made.path, *made.others]
         counts = [len(packet_sizes(path)) for path in files]
@@ -132,7 +170,7 @@ def main() -> None:
         say(f"{kind} {renderer.width}x{renderer.height}: {made.size} bytes ({made.size / 1e9:.3f} GB{'' if len(files) == 1 else ', ' + ' + '.join(f'{p.stat().st_size / 1e9:.3f}' for p in files)}), "
             f"{made.size * 8 / seconds / 1e6:.2f} Mbit/s, {made.size / seconds * 3600 / 1e9:.2f} GB for an hour; {made.encoder}, step {plan.step}")  # fmt: skip
         say(f"   size guessed {plan.size / 1e9:.3f} GB ({plan.size / made.size - 1:+.1%}) in {planning:.0f} s; time guessed {plan.seconds:.0f} s, took {took:.0f} s ({plan.seconds / took - 1:+.0%}), {total / took:.0f} pictures/s")
-        say(f"   {counts} of {total} pictures, file {longer * 1000:+.0f} ms longer; most memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9:.2f} GB")
+        say(f"   {counts} of {total} pictures, file {longer * 1000:+.0f} ms longer; {memory}")
         good &= all(count == total for count in counts) and abs(longer) <= 1.01 / FPS and made.size / seconds * 3600 <= 10e9 and abs(plan.size / made.size - 1) <= 0.15
         for place, first in (("start", 30), ("middle", total // 2), ("end", total - 60)):
             wrong, usual, worst, off = check(files[0], files[1] if len(files) > 1 else None, renderer, kind, key, first)
